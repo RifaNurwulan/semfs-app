@@ -17,8 +17,6 @@ import RegisterPage from './pages/RegisterPage'
 import ResetPasswordPage from './pages/ResetPasswordPage'
 import SupportPage from './pages/SupportPage'
 import UsersPage from './pages/UsersPage'
-import ForecastingPage from './pages/forecasting/ForecastingPage'
-import VerifyEmailPage from './pages/VerifyEmailPage'
 
 
 export default function App() {
@@ -50,7 +48,6 @@ export default function App() {
               path="forecasting"
               element={
                 <RequireRole feature="forecasting">
-                  <ForecastingPage />
                   <ForecastingPage />
                 </RequireRole>
               }

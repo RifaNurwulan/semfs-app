@@ -205,29 +205,6 @@ export interface SystemSettings {
   updated_at: string
 }
 
-export interface ForecastMetrics {
-  [model: string]: { mae: number; rmse: number; mape: number }
-}
-
-export interface ForecastResponse {
-  device_id: string
-  metric: string
-  model_used: string | null
-  metrics: ForecastMetrics | null
-  model_state: { name: string; parameters: Record<string, number> } | null
-  is_sample_data: boolean
-  training_data_source: 'database' | 'sample' | null
-  price_per_kwh: number
-  actual: { time: string; value: number }[]
-  predictions: {
-    forecast_time: string
-    predicted_value: number
-    confidence: number | null
-    model_used: string | null
-    generated_at: string
-  }[]
-}
-
 export interface AnomalyItem {
   id: number
   device_id: string
