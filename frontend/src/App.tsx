@@ -13,6 +13,7 @@ import RegisterPage from './pages/RegisterPage'
 import ResetPasswordPage from './pages/ResetPasswordPage'
 import SupportPage from './pages/SupportPage'
 import UsersPage from './pages/UsersPage'
+import ForecastingPage from './pages/forecasting/ForecastingPage'
 
 /**
  * Peta halaman aplikasi. Hak akses per role diatur di src/lib/features.ts.
@@ -47,7 +48,15 @@ export default function App() {
               path="forecasting"
               element={
                 <RequireRole feature="forecasting">
-                  <PlaceholderPage feature="forecasting" />
+                  <ForecastingPage />
+                </RequireRole>
+              }
+            />
+            <Route
+              path="forecast"
+              element={
+                <RequireRole feature="forecasting">
+                  <ForecastingPage />
                 </RequireRole>
               }
             />

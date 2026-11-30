@@ -122,6 +122,40 @@ export interface NotificationList {
   unread_count: number
 }
 
+export interface HistoricalPoint {
+  time: string
+  actual_kwh: number
+  power_w?: number | null
+}
+
+export interface ForecastPoint {
+  time: string
+  predicted_kwh: number
+  confidence: number
+  model_used: string
+}
+
+export interface ForecastSummary {
+  total_actual_kwh: number
+  avg_actual_kwh: number
+  total_predicted_kwh: number
+  avg_predicted_kwh: number
+  avg_confidence: number
+}
+
+export interface ForecastResponse {
+  device_id: string
+  device_name?: string | null
+  hours: number
+  has_sufficient_data: boolean
+  message?: string | null
+  model_used: string
+  generated_at: string
+  historical: HistoricalPoint[]
+  forecast: ForecastPoint[]
+  summary?: ForecastSummary | null
+}
+
 // Alamat API FastAPI. Ubah lewat file .env di folder frontend (VITE_API_URL).
 const API_URL = (import.meta.env.VITE_API_URL as string | undefined) ?? 'http://127.0.0.1:8000'
 
@@ -249,4 +283,15 @@ export const api = {
     request<{ message: string }>(`/notifications/${id}/read`, { method: 'POST', token }),
   markAllNotificationsRead: (token: string) =>
     request<{ message: string }>('/notifications/read-all', { method: 'POST', token }),
+
+  getForecast: (token: string, deviceId?: string, hours = 6) => {
+    const q = new URLSearchParams({ hours: String(hours) })
+    if (deviceId) q.set('device_id', deviceId)
+    return request<ForecastResponse>(`/forecasting?${q}`, { token })
+  },
+  generateForecast: (token: string, deviceId?: string, hours = 6) => {
+    const q = new URLSearchParams({ hours: String(hours) })
+    if (deviceId) q.set('device_id', deviceId)
+    return request<ForecastResponse>(`/forecasting/generate?${q}`, { method: 'POST', token })
+  },
 }

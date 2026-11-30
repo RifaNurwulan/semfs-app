@@ -205,3 +205,38 @@ class NotificationOut(BaseModel):
 class NotificationList(BaseModel):
     items: list[NotificationOut]
     unread_count: int
+
+
+# --- Forecasting ---
+class HistoricalPoint(BaseModel):
+    time: datetime
+    actual_kwh: float
+    power_w: Optional[float] = None
+
+
+class ForecastPoint(BaseModel):
+    time: datetime
+    predicted_kwh: float
+    confidence: float
+    model_used: str
+
+
+class ForecastSummary(BaseModel):
+    total_actual_kwh: float
+    avg_actual_kwh: float
+    total_predicted_kwh: float
+    avg_predicted_kwh: float
+    avg_confidence: float
+
+
+class ForecastResponse(BaseModel):
+    device_id: str
+    device_name: Optional[str] = None
+    hours: int
+    has_sufficient_data: bool
+    message: Optional[str] = None
+    model_used: str
+    generated_at: datetime
+    historical: list[HistoricalPoint] = []
+    forecast: list[ForecastPoint] = []
+    summary: Optional[ForecastSummary] = None

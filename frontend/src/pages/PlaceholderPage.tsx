@@ -17,7 +17,7 @@ export default function PlaceholderPage({ feature }: { feature: FeatureKey }) {
           <span className="flex size-14 items-center justify-center rounded-2xl bg-gray-100 text-gray-500">
             <Hammer className="size-7" aria-hidden />
           </span>
-          <h2 className="mt-5 text-lg font-semibold text-gray-900">Halaman ini belum dikerjakan</h2>
+          <h2 className="mt-5 text-lg font-semibold text-gray-900">Dalam proses pengerjaan</h2>
           <p className="mt-2 max-w-md text-sm text-gray-500">
             {f.title} dikerjakan oleh {f.owner} ({f.task}, jadwal {f.schedule}).
           </p>
