@@ -4,7 +4,7 @@ import { getToken } from '../auth/tokenStorage'
 import { api, type NotificationItem } from '../lib/api'
 import { NotificationContext, type NotificationContextValue } from './notification-context'
 
-const POLL_MS = 30_000 // cek notifikasi baru tiap 30 detik
+const POLL_MS = 30_000
 
 interface Snapshot {
   userId: number | null
@@ -19,7 +19,7 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
   const enabled = user?.role === 'admin' || user?.role === 'operator'
   const [snapshot, setSnapshot] = useState<Snapshot>(EMPTY)
 
-  // Data milik user sebelumnya tidak boleh terlihat setelah ganti akun
+
   const mine = snapshot.userId === userId ? snapshot : EMPTY
 
   const refresh = useCallback(async () => {
@@ -29,13 +29,13 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
       const res = await api.notifications(token)
       setSnapshot({ userId, items: res.items, unread: res.unread_count })
     } catch {
-      /* gagal sementara (server mati dsb): dicoba lagi pada polling berikutnya */
+      return
     }
   }, [enabled, userId])
 
   useEffect(() => {
     if (!enabled) return
-    const first = setTimeout(() => void refresh(), 0) // ambil data segera, lalu ulangi berkala
+    const first = setTimeout(() => void refresh(), 0)
     const id = setInterval(() => void refresh(), POLL_MS)
     return () => {
       clearTimeout(first)
@@ -47,7 +47,7 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
     async (id: number) => {
       const token = getToken()
       if (!token || userId === null) return
-      // Tampilan langsung berubah, server menyusul
+
       setSnapshot((s) => {
         const target = s.items.find((i) => i.id === id)
         if (!target || target.read) return s

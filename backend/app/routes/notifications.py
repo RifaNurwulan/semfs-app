@@ -1,15 +1,3 @@
-"""
-routes/notifications.py
------------------------
-Notifikasi (F-13) -- untuk role admin dan operator.
-  GET  /notifications             daftar notifikasi terbaru + jumlah yang belum dibaca
-  POST /notifications/read-all    tandai semua sudah dibaca
-  POST /notifications/{id}/read   tandai satu notifikasi sudah dibaca
-
-Notifikasi dibuat otomatis oleh trigger database (lihat 004_notifications_avatar.sql):
-device offline/online/error dan anomali baru.
-"""
-
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from psycopg2 import errors
 
@@ -19,9 +7,9 @@ from ..schemas import MessageResponse, NotificationList
 
 router = APIRouter(prefix="/notifications", tags=["Notifikasi"])
 
-WINDOW_DAYS = 30  # hanya notifikasi 30 hari terakhir (dan sejak akun dibuat) yang dihitung
+WINDOW_DAYS = 30
 
-# Batas waktu: 30 hari terakhir ATAU sejak akun dibuat, mana yang lebih baru
+
 _SINCE = "GREATEST(%s::timestamptz, now() - make_interval(days => %s))"
 
 
@@ -63,7 +51,6 @@ def list_notifications(
     return {"items": items, "unread_count": unread}
 
 
-# Penting: rute tetap ("/read-all") ditulis SEBELUM rute berparameter ("/{id}/read")
 @router.post("/read-all", response_model=MessageResponse)
 def mark_all_read(user=Depends(require_roles("admin", "operator")), conn=Depends(get_db)):
     with conn.cursor() as cur:

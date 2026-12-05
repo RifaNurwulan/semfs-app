@@ -1,6 +1,6 @@
 import { useEffect, type RefObject } from 'react'
 
-/** Menutup popup (setOpen(false)) saat klik di luar elemen atau menekan Escape. */
+
 export function useDismiss(
   ref: RefObject<HTMLElement | null>,
   open: boolean,

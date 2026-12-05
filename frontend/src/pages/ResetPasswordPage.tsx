@@ -7,12 +7,14 @@ import { Button } from '../components/ui/button'
 import { Field, Input } from '../components/ui/input'
 import { api, ApiError } from '../lib/api'
 import { passwordError } from '../lib/validation'
+import { useTranslation } from '../lib/i18n'
 
-/** SRS use case "Reset Password" langkah 5-6: pengguna membuat password baru dari tautan di email. */
+
 export default function ResetPasswordPage() {
+  const { t } = useTranslation()
   const [params] = useSearchParams()
   const navigate = useNavigate()
-  // Token disimpan di state lalu dihapus dari alamat browser (supaya tidak tertinggal di riwayat/bookmark)
+
   const [token] = useState(() => params.get('token'))
   useEffect(() => {
     if (params.get('token')) navigate('/reset-password', { replace: true })
@@ -26,7 +28,7 @@ export default function ResetPasswordPage() {
   const [done, setDone] = useState(false)
 
   const pwError = touched ? passwordError(password) : null
-  const confirmError = touched && confirm !== password ? 'Konfirmasi password tidak sama' : null
+  const confirmError = touched && confirm !== password ? t('Konfirmasi password tidak sama') : null
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault()
@@ -39,7 +41,7 @@ export default function ResetPasswordPage() {
       await api.resetPassword(token, password)
       setDone(true)
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : 'Terjadi kesalahan. Coba lagi.')
+      setError(err instanceof ApiError ? t(err.message) : t('Terjadi kesalahan. Coba lagi.'))
     } finally {
       setSubmitting(false)
     }
@@ -47,25 +49,25 @@ export default function ResetPasswordPage() {
 
   const requestNewLink = (
     <Link to="/lupa-password" className="font-medium text-emerald-600 hover:text-emerald-700">
-      Minta tautan reset baru
+      {t('Minta tautan reset baru')}
     </Link>
   )
 
   return (
-    <AuthShell title="Buat Password Baru" subtitle="Masukkan password baru untuk akun Anda">
+    <AuthShell title={t('Buat Password Baru')} subtitle={t('Masukkan password baru untuk akun Anda')}>
       {done ? (
         <div className="space-y-5">
-          <Alert variant="success">Password berhasil diganti. Silakan login dengan password baru.</Alert>
+          <Alert variant="success">{t('Password berhasil diganti. Silakan login dengan password baru.')}</Alert>
           <Link
             to="/login"
             className="flex h-12 w-full items-center justify-center rounded-xl bg-linear-to-r from-emerald-600 to-teal-600 text-sm font-medium text-white shadow-lg shadow-emerald-600/20"
           >
-            Ke halaman login
+            {t('Ke halaman login')}
           </Link>
         </div>
       ) : !token ? (
         <div className="space-y-4">
-          <Alert variant="error">Tautan reset tidak lengkap. Buka tautan langsung dari email Anda.</Alert>
+          <Alert variant="error">{t('Tautan reset tidak lengkap. Buka tautan langsung dari email Anda.')}</Alert>
           <p className="text-sm">{requestNewLink}</p>
         </div>
       ) : (
@@ -76,7 +78,7 @@ export default function ResetPasswordPage() {
               {error.toLowerCase().includes('tautan') && <p className="text-sm">{requestNewLink}</p>}
             </div>
           )}
-          <Field label="Password baru" htmlFor="new-password" error={pwError} hint="Minimal 8 karakter">
+          <Field label={t('Password baru')} htmlFor="new-password" error={pwError} hint={t('Minimal 8 karakter')}>
             <Input
               id="new-password"
               type="password"
@@ -87,7 +89,7 @@ export default function ResetPasswordPage() {
               invalid={!!pwError}
             />
           </Field>
-          <Field label="Konfirmasi password baru" htmlFor="confirm-password" error={confirmError}>
+          <Field label={t('Konfirmasi password baru')} htmlFor="confirm-password" error={confirmError}>
             <Input
               id="confirm-password"
               type="password"
@@ -99,7 +101,7 @@ export default function ResetPasswordPage() {
             />
           </Field>
           <Button type="submit" loading={submitting} className="w-full">
-            {submitting ? 'Menyimpan...' : 'Simpan Password Baru'}
+            {submitting ? t('Menyimpan...') : t('Simpan Password Baru')}
           </Button>
         </form>
       )}

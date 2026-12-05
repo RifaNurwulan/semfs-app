@@ -4,20 +4,21 @@ import { getToken } from '../../auth/tokenStorage'
 import { Alert } from '../../components/ui/alert'
 import { Button } from '../../components/ui/button'
 import { Card } from '../../components/ui/card'
+import { useTranslation } from '../../lib/i18n'
 import { api } from '../../lib/api'
 
-const currency = new Intl.NumberFormat('id-ID', {
-  style: 'currency',
-  currency: 'IDR',
-  maximumFractionDigits: 2,
-})
-
 export function EnergyTariffTab() {
+  const { t, language } = useTranslation()
   const [priceInput, setPriceInput] = useState('')
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [notice, setNotice] = useState<string | null>(null)
+  const [notice, setNotice] = useState<number | null>(null)
+  const currency = new Intl.NumberFormat(language === 'en' ? 'en-US' : 'id-ID', {
+    style: 'currency',
+    currency: 'IDR',
+    maximumFractionDigits: 2,
+  })
 
   const loadTariff = useCallback(async () => {
     const token = getToken()
@@ -71,7 +72,7 @@ export function EnergyTariffTab() {
     try {
       const result = await api.updateEnergyTariff(token, price)
       setPriceInput(String(result.price_per_kwh))
-      setNotice(`Tarif berhasil disimpan: ${currency.format(result.price_per_kwh)} per kWh.`)
+      setNotice(result.price_per_kwh)
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Gagal menyimpan tarif energi.')
     } finally {
@@ -81,18 +82,18 @@ export function EnergyTariffTab() {
 
   return (
     <div className="max-w-3xl space-y-4">
-      {error && <Alert variant="error">{error}</Alert>}
-      {notice && <Alert variant="success">{notice}</Alert>}
+      {error && <Alert variant="error">{t(error)}</Alert>}
+      {notice !== null && <Alert variant="success">{t('Tarif berhasil disimpan:')} {currency.format(notice)} {t('per kWh')}.</Alert>}
       <Card className="p-5 sm:p-6">
         <div className="flex items-start gap-3">
           <span className="flex size-11 shrink-0 items-center justify-center rounded-xl bg-emerald-100 text-emerald-700">
             <BadgeDollarSign className="size-5" aria-hidden />
           </span>
           <div>
-            <h2 className="font-semibold text-gray-900">Tarif listrik per kWh</h2>
+            <h2 className="font-semibold text-gray-900">{t('Tarif listrik per kWh')}</h2>
             <p className="mt-1 text-sm leading-6 text-gray-500">
-              Tarif ini digunakan untuk menghitung estimasi biaya energi pada halaman Monitoring Energy.
-              Perhitungan biaya mengikuti konsumsi kWh pada periode yang dipilih.
+              {t('Tarif ini digunakan untuk menghitung estimasi biaya energi pada halaman Monitoring Energy.')}
+              {' '}{t('Perhitungan biaya mengikuti konsumsi kWh pada periode yang dipilih.')}
             </p>
           </div>
         </div>
@@ -100,7 +101,7 @@ export function EnergyTariffTab() {
         <form className="mt-6 space-y-4" onSubmit={(event) => void saveTariff(event)}>
           <div className="max-w-md">
             <label htmlFor="energy-tariff" className="mb-1.5 block text-sm font-medium text-gray-700">
-              Harga per kWh (Rp)
+              {t('Harga per kWh (Rp)')}
             </label>
             <div className="relative">
               <span className="pointer-events-none absolute inset-y-0 left-3 flex items-center text-sm text-gray-500">Rp</span>
@@ -115,16 +116,16 @@ export function EnergyTariffTab() {
                 onChange={(event) => setPriceInput(event.target.value)}
                 disabled={loading || saving}
                 className="h-11 w-full rounded-xl border border-gray-300 bg-white pl-10 pr-3 text-sm text-gray-900 outline-none transition focus:border-emerald-500 focus:ring-2 focus:ring-emerald-100 disabled:bg-gray-50"
-                placeholder="Contoh: 1444.70"
+                placeholder={t('Contoh: 1444.70')}
               />
             </div>
             <p className="mt-1.5 text-xs text-gray-500">
-              {loading ? 'Memuat tarif saat ini...' : `Tarif saat ini: ${currency.format(Number(priceInput) || 0)} / kWh`}
+              {loading ? t('Memuat tarif saat ini...') : `${t('Tarif saat ini:')} ${currency.format(Number(priceInput) || 0)} / kWh`}
             </p>
           </div>
           <Button type="submit" disabled={loading || saving}>
             <Save className="size-4" aria-hidden />
-            {saving ? 'Menyimpan...' : 'Simpan tarif'}
+            {saving ? t('Menyimpan...') : t('Simpan tarif')}
           </Button>
         </form>
       </Card>

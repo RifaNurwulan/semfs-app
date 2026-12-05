@@ -7,23 +7,23 @@ export interface Feature {
   key: FeatureKey
   path: string
   title: string
-  /** Teks di kartu Dashboard */
+
   description: string
-  /** Teks di header halaman */
+
   subtitle: string
   icon: LucideIcon
   size: 'large' | 'small'
   gradient: string
   headerIconBg: string
-  /** Role yang boleh membuka halaman ini (RBAC, F-10) */
+
   roles: Role[]
-  /** Info roadmap, dipakai halaman placeholder */
+
   owner: string
   task: string
   schedule: string
 }
 
-// Urutan = urutan kartu di Dashboard. Untuk mengubah hak akses cukup ubah `roles`.
+
 export const FEATURES: Feature[] = [
   {
     key: 'monitoring',
@@ -50,7 +50,7 @@ export const FEATURES: Feature[] = [
     size: 'large',
     gradient: 'from-blue-500 to-cyan-600',
     headerIconBg: 'bg-blue-600',
-    // SRS 2.3 + diagram use case: Viewer juga boleh melihat forecast
+
     roles: ['admin', 'operator', 'viewer'],
     owner: 'Rifat',
     task: 'Poin 7c',
@@ -81,7 +81,7 @@ export const FEATURES: Feature[] = [
     size: 'small',
     gradient: 'from-orange-500 to-orange-600',
     headerIconBg: 'bg-orange-500',
-    // SRS: diagram use case dan skenario Export Laporan mengizinkan semua pengguna (hanya teks 2.3 yang menyebut Operator)
+
     roles: ['admin', 'operator', 'viewer'],
     owner: 'Ilham',
     task: 'Poin 8a',

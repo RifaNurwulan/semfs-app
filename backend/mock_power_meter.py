@@ -1,19 +1,3 @@
-"""
-mock_power_meter.py
--------------------
-Simulator power meter (Modbus TCP) untuk testing tanpa alat asli. Bisa menjalankan BEBERAPA device sekaligus.
-
-Cara pakai:
-    python mock_power_meter.py                      # PM-001..PM-003 di port 502
-    python mock_power_meter.py 502:1:0 502:2:0     # 2 meter berbagi port dan register awal
-    python mock_power_meter.py 5021:1:0 5022:2:0   # port berbeda juga didukung
-
-Format setiap device: PORT:VIRTUAL_ID:REGISTER
-
-Mulai dari REGISTER, tiap tag memakai dua register holding/input (IEEE-754 float32 big-endian).
-Tiga simulator bawaan memakai ID 1, 2, dan 3. Nilai diperbarui tiap 2 detik.
-"""
-
 import asyncio
 import logging
 import math
@@ -52,7 +36,6 @@ class MeterState:
 
 
 def simulate_measurements(state: MeterState, unit: int, now: float) -> dict[str, float]:
-    """Generate smooth, physically related readings and cumulative energy totals."""
     elapsed = 2.0 if state.last_sample is None else max(now - state.last_sample, 0.0)
     state.last_sample = now
     phase = now / 60.0 + unit * 0.73

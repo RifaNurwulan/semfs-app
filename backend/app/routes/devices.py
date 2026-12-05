@@ -1,17 +1,3 @@
-"""
-routes/devices.py
------------------
-Konfigurasi device Modbus (SRS: Atur IP Address, Atur Virtual ID, Kelola Register, Simpan Konfigurasi).
-  GET    /devices                  daftar device + status + uptime 24 jam (semua role yang login)
-  POST   /devices                  tambah device                 (admin)
-  PUT    /devices/{id}             ubah konfigurasi              (admin)
-  DELETE /devices/{id}             hapus (?purge=true = beserta data historis) (admin)
-  POST   /devices/{id}/test        uji koneksi Modbus            (admin)
-
-Pembaca Modbus (modbus_reader.py) membaca konfigurasi dari tabel yang sama,
-jadi perubahan di sini berlaku otomatis tanpa restart.
-"""
-
 import ipaddress
 from collections import defaultdict
 from datetime import datetime, timedelta, timezone
@@ -24,6 +10,7 @@ from psycopg2.extras import Json
 from ..audit import record
 from ..database import get_db
 from ..deps import get_current_user, require_roles
+from ..device_status import apply_effective_status
 from ..schemas import DeviceCreate, DeviceOut, DeviceUpdate, MessageResponse, ProbeResult
 from ..modbus_registers import (
     DEFAULT_REGISTER_CONFIG,
@@ -40,7 +27,6 @@ COLS = ("id, device_id, device_name, ip_address, port, virtual_id, register_addr
 
 
 def check_ip(value: str) -> str:
-    """Normalize IPv4/IPv6 literals and accept localhost as the reader's loopback."""
     if value.strip().casefold() == "localhost":
         return "127.0.0.1"
     try:
@@ -50,7 +36,6 @@ def check_ip(value: str) -> str:
 
 
 def _uptime_24h(conn, devices: list[dict]) -> dict[str, float | None]:
-    """Persentase waktu 'online' dalam 24 jam terakhir, dihitung dari riwayat status (maintenance_logs)."""
     now = datetime.now(timezone.utc)
     with conn.cursor() as cur:
         cur.execute(
@@ -70,9 +55,9 @@ def _uptime_24h(conn, devices: list[dict]) -> dict[str, float | None]:
         start = max(now - timedelta(hours=24), d["created_at"])
         evs = [(t, up) for t, up in events.get(d["device_id"], []) if t >= start]
         if not evs and d["last_seen_at"] is None:
-            result[d["device_id"]] = None  # belum pernah terhubung
+            result[d["device_id"]] = None
             continue
-        up_now = (not evs[0][1]) if evs else d["status"] == "online"  # status di awal jendela
+        up_now = (not evs[0][1]) if evs else d["status"] == "online"
         cursor, online = start, timedelta()
         for t, up in evs:
             if up_now:
@@ -87,11 +72,14 @@ def _uptime_24h(conn, devices: list[dict]) -> dict[str, float | None]:
 
 def _with_uptime(conn, rows: list[dict]) -> list[dict]:
     up = _uptime_24h(conn, rows)
-    return [{**r, "uptime_24h": up.get(r["device_id"])} for r in rows]
+    now = datetime.now(timezone.utc)
+    return [
+        {**apply_effective_status(r, now), "uptime_24h": up.get(r["device_id"])}
+        for r in rows
+    ]
 
 
 def _conflict_endpoint(cur, ip: str, port: int, unit: int | None, exclude: str | None = None):
-    """Only the complete Modbus endpoint must be unique; IP addresses may be shared."""
     cur.execute(
         "SELECT device_id FROM power_meters WHERE ip_address = %s AND port = %s AND virtual_id IS NOT DISTINCT FROM %s "
         "AND (%s::text IS NULL OR device_id <> %s)",
@@ -181,7 +169,7 @@ def update_device(device_id: str, body: DeviceUpdate, request: Request,
         _conflict_endpoint(cur, merged["ip_address"], merged["port"], merged["virtual_id"], exclude=device_id)
         if not changes:
             return _with_uptime(conn, [cur_row])[0]
-        # Nama kolom berasal dari model Pydantic (bukan input mentah), nilai lewat parameter.
+
         sets = ", ".join(f"{k} = %s" for k in changes)
         values = tuple(changes.values())
         cur.execute(f"UPDATE power_meters SET {sets} WHERE device_id = %s RETURNING {COLS}", (*values, device_id))
@@ -212,7 +200,7 @@ def delete_device(device_id: str, request: Request, purge: bool = False,
                 detail="Device memiliki data historis. Nonaktifkan saja, atau hapus beserta seluruh datanya.",
             )
         for table in ("energy_readings", "forecast_results", "anomaly_detections", "maintenance_logs"):
-            cur.execute(f"DELETE FROM {table} WHERE device_id = %s", (device_id,))  # nama tabel tetap (bukan input)
+            cur.execute(f"DELETE FROM {table} WHERE device_id = %s", (device_id,))
         cur.execute("DELETE FROM power_meters WHERE device_id = %s", (device_id,))
     record(conn, "device_delete", user=admin, entity="device", entity_id=device_id, detail="beserta data" if purge else None, request=request)
     conn.commit()
@@ -248,7 +236,7 @@ def _probe(dev: dict) -> dict:
         }
     except ValueError as e:
         return {"ok": False, "message": f"Data register tidak valid: {e}"}
-    except Exception as e:  # jaringan putus, timeout, dsb.
+    except Exception as e:
         return {"ok": False, "message": f"Koneksi gagal: {type(e).__name__}"}
     finally:
         client.close()
@@ -262,6 +250,12 @@ async def test_connection(device_id: str, request: Request, admin=Depends(requir
     if dev is None:
         raise HTTPException(status_code=404, detail="Device tidak ditemukan")
     result = await run_in_threadpool(_probe, dev)
+    if result["ok"]:
+        with conn.cursor() as cur:
+            cur.execute(
+                "UPDATE power_meters SET status = 'online', last_seen_at = now() WHERE device_id = %s",
+                (device_id,),
+            )
     record(conn, "device_test", user=admin, entity="device", entity_id=device_id, detail="berhasil" if result["ok"] else "gagal", request=request)
     conn.commit()
     return result

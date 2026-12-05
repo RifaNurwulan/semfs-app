@@ -2,7 +2,7 @@ import { createContext, useContext } from 'react'
 import type { NotificationItem } from '../lib/api'
 
 export interface NotificationContextValue {
-  /** false untuk role yang tidak berhak melihat notifikasi (viewer) */
+
   enabled: boolean
   items: NotificationItem[]
   unreadCount: number

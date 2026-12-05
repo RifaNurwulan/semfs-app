@@ -1,12 +1,3 @@
-"""
-routes/support.py
------------------
-"Hubungi Support" di halaman login.
-  POST  /support        kirim pesan (tanpa login, dibatasi per alamat IP)
-  GET   /support        daftar pesan masuk (admin)
-  PATCH /support/{id}   tandai selesai / buka lagi (admin)
-"""
-
 import time
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request, status
@@ -14,13 +5,12 @@ from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, R
 from ..audit import record
 from ..database import get_db
 from ..deps import require_roles
-from ..email_service import send_support_email
+from ..email_service import send_support_email, send_support_resolved_email
 from ..schemas import MessageResponse, SupportRequestIn, SupportRequestOut, SupportStatusUpdate
 
 router = APIRouter(prefix="/support", tags=["Support"])
 
-# Pembatas sederhana di memori: maksimal 5 pesan per IP per 15 menit.
-# (Cukup untuk satu server; reset kalau server di-restart.)
+
 MAX_PER_WINDOW = 5
 WINDOW_SECONDS = 15 * 60
 _hits: dict[str, list[float]] = {}
@@ -34,7 +24,7 @@ def _rate_limited(key: str) -> bool:
         return True
     recent.append(now)
     _hits[key] = recent
-    if len(_hits) > 10_000:  # jaga memori
+    if len(_hits) > 10_000:
         for k in [k for k, v in _hits.items() if not v or now - v[-1] >= WINDOW_SECONDS]:
             del _hits[k]
     return False
@@ -84,22 +74,62 @@ def update_status(
     request_id: int,
     body: SupportStatusUpdate,
     request: Request,
+    background: BackgroundTasks,
     admin=Depends(require_roles("admin")),
     conn=Depends(get_db),
 ):
     with conn.cursor() as cur:
         cur.execute(
             """
-            UPDATE support_requests
-            SET status = %s, resolved_at = CASE WHEN %s = 'resolved' THEN now() ELSE NULL END
+            SELECT id, name, email, message, status, created_at, resolved_at
+            FROM support_requests
             WHERE id = %s
-            RETURNING id, name, email, message, status, created_at, resolved_at
+            FOR UPDATE
             """,
-            (body.status, body.status, request_id),
+            (request_id,),
         )
         row = cur.fetchone()
     if row is None:
+        conn.rollback()
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Pesan tidak ditemukan")
-    record(conn, "support_status", user=admin, entity="support", entity_id=request_id, detail=body.status, request=request)
+    if row["status"] == "resolved":
+        conn.rollback()
+        if body.status == "new":
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Pesan support yang sudah selesai tidak dapat dibuka kembali",
+            )
+        return row
+    if body.status == "new":
+        conn.rollback()
+        return row
+
+    with conn.cursor() as cur:
+        cur.execute(
+            """
+            UPDATE support_requests
+            SET status = 'resolved', resolved_at = now()
+            WHERE id = %s AND status = 'new'
+            RETURNING id, name, email, message, status, created_at, resolved_at
+            """,
+            (request_id,),
+        )
+        row = cur.fetchone()
+    if row is None:
+        conn.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Status pesan support sudah berubah",
+        )
+    record(
+        conn,
+        "support_status",
+        user=admin,
+        entity="support",
+        entity_id=request_id,
+        detail=body.status,
+        request=request,
+    )
     conn.commit()
+    background.add_task(send_support_resolved_email, row["name"], row["email"])
     return row

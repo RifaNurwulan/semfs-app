@@ -1,5 +1,3 @@
-"""System-wide preferences from the existing single-row settings table."""
-
 from fastapi import APIRouter, Depends, HTTPException, Request
 
 from ..audit import record

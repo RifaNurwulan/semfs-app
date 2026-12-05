@@ -1,15 +1,3 @@
-"""
-seed_demo_users.py
-------------------
-Mengganti password_hash placeholder di 3 user dummy (dari 003_sample_data.sql)
-dengan hash bcrypt asli, supaya bisa dipakai login saat development.
-
-Jalankan dari folder backend/ (venv aktif):
-    python -m app.seed_demo_users
-
-HANYA UNTUK DEVELOPMENT. Jangan dipakai di server production.
-"""
-
 import psycopg2
 
 from .config import DATABASE_URL

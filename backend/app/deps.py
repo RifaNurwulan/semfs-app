@@ -1,21 +1,3 @@
-"""
-deps.py
--------
-Dependency untuk melindungi endpoint:
-  - get_current_user : wajib login (kirim header  Authorization: Bearer <token>)
-  - require_roles    : wajib login DAN punya salah satu role yang diizinkan (RBAC)
-
-Contoh pemakaian di modul lain (Dashboard, Forecasting, dll):
-
-    from app.deps import get_current_user, require_roles
-
-    @router.get("/dashboard")                       # semua role yang sudah login
-    def dashboard(user=Depends(get_current_user)): ...
-
-    @router.post("/forecast")                       # hanya operator & admin
-    def forecast(user=Depends(require_roles("operator", "admin"))): ...
-"""
-
 import jwt
 from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
@@ -50,7 +32,7 @@ def get_current_user(
     except (jwt.InvalidTokenError, KeyError, ValueError):
         raise _unauthorized("Token tidak valid")
 
-    # Role diambil dari database (bukan dari token) supaya perubahan role langsung berlaku
+
     with conn.cursor() as cur:
         cur.execute(f"SELECT {USER_COLUMNS}, password_changed_at FROM users WHERE id = %s", (user_id,))
         user = cur.fetchone()
@@ -58,7 +40,7 @@ def get_current_user(
     if user is None:
         raise _unauthorized("Akun tidak ditemukan")
 
-    # Password pernah direset setelah token ini dibuat -> token lama tidak berlaku lagi
+
     changed_at = user.pop("password_changed_at")
     if changed_at is not None and issued_at < int(changed_at.timestamp()):
         raise _unauthorized("Password sudah diganti, silakan login ulang")

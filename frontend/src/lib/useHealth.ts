@@ -2,11 +2,11 @@ import { useEffect, useState } from 'react'
 import { api } from './api'
 
 interface HealthState {
-  ok: boolean | null // null = belum selesai diperiksa
+  ok: boolean | null
   checkedAt: Date | null
 }
 
-/** Cek /health ke API secara berkala (default tiap 30 detik, sesuai rancangan Maintenance). */
+
 export function useHealth(intervalMs = 30_000): HealthState {
   const [state, setState] = useState<HealthState>({ ok: null, checkedAt: null })
 

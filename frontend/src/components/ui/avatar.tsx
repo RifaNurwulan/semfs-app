@@ -4,7 +4,7 @@ import { cn } from '../../lib/utils'
 
 const SIZES = { sm: 'size-9 text-sm', md: 'size-11 text-base', lg: 'size-24 text-3xl' }
 
-/** Foto profil, atau huruf pertama username kalau belum punya foto. */
+
 export function Avatar({ user, size = 'md', className }: { user: User; size?: keyof typeof SIZES; className?: string }) {
   const url = useAvatarUrl(user)
   return (

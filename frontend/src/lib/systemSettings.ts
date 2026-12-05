@@ -83,10 +83,6 @@ export function saveSystemLanguageSetting(lang: SystemLanguage) {
   applyLanguage(lang, true)
 }
 
-/**
- * Terjemahan halaman pengaturan yang bekerja baik dengan i18n versi lokal
- * (berbasis teks Indonesia) maupun versi remote (berbasis key semantik).
- */
 export function useSettingsI18n() {
   const base = useTranslation() as TranslationHook
   const language = base.language ?? base.lang ?? currentSystemLanguage()

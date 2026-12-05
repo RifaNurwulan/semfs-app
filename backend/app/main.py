@@ -1,23 +1,60 @@
-﻿"""..
-main.py
--------
-Titik masuk aplikasi FastAPI.
-
-Jalankan dari folder backend/ (venv aktif):
-    uvicorn app.main:app --reload
-
-Dokumentasi interaktif otomatis:  http://127.0.0.1:8000/docs
-"""
+import asyncio
+import logging
+from contextlib import asynccontextmanager, suppress
 
 from fastapi import Depends, FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 
 from .config import CORS_ORIGINS
 from .database import get_db
-from .routes import auth, devices, maintenance, notifications, support, users, monitoring, settings, forecasting, export
+from .routes import (
+    anomalies,
+    auth,
+    devices,
+    export,
+    exports,
+    forecasting,
+    maintenance,
+    monitoring,
+    notifications,
+    settings,
+    simulation,
+    stream,
+    support,
+    users,
+)
+
+log = logging.getLogger(__name__)
 
 
-api = FastAPI(title="SEMF API", version="0.1.0")
+async def _scheduler_loop(stop: asyncio.Event) -> None:
+    from .scheduled_tasks import run_due_tasks
+
+    while not stop.is_set():
+        try:
+            await asyncio.to_thread(run_due_tasks)
+        except Exception:
+            log.exception("Scheduled task loop gagal")
+        try:
+            await asyncio.wait_for(stop.wait(), timeout=60)
+        except asyncio.TimeoutError:
+            pass
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    stop = asyncio.Event()
+    task = asyncio.create_task(_scheduler_loop(stop))
+    try:
+        yield
+    finally:
+        stop.set()
+        task.cancel()
+        with suppress(asyncio.CancelledError):
+            await task
+
+
+api = FastAPI(title="SEMF API", version="0.1.0", lifespan=lifespan)
 
 api.include_router(auth.router)
 api.include_router(users.router)
@@ -25,10 +62,14 @@ api.include_router(notifications.router)
 api.include_router(support.router)
 api.include_router(devices.router)
 api.include_router(monitoring.router)
-api.include_router(settings.router)
-api.include_router(maintenance.router)
-api.include_router(forecasting.router)
 api.include_router(export.router)
+api.include_router(stream.router)
+api.include_router(forecasting.router)
+api.include_router(anomalies.router)
+api.include_router(simulation.router)
+api.include_router(settings.router)
+api.include_router(exports.router)
+api.include_router(maintenance.router)
 
 
 @api.get("/health", tags=["System"])
@@ -49,4 +90,3 @@ app = CORSMiddleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
-

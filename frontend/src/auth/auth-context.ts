@@ -21,7 +21,7 @@ export function useAuth(): AuthContextValue {
   return ctx
 }
 
-/** Untuk halaman yang sudah pasti login (di dalam RequireAuth). */
+
 export function useUser(): User {
   const { user } = useAuth()
   if (!user) throw new Error('useUser dipakai saat belum login')

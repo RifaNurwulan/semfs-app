@@ -5,7 +5,7 @@ import { PageHeader } from '../../components/layout/PageHeader'
 import { Alert } from '../../components/ui/alert'
 import { Button } from '../../components/ui/button'
 import { Card } from '../../components/ui/card'
-import { api, type ForecastResponse } from '../../lib/api'
+import { api, type ForecastPoint, type ForecastResponse, type ForecastSummary, type HistoricalPoint } from '../../lib/api'
 import { useDevices } from '../../lib/useDevices'
 import { cn } from '../../lib/utils'
 import { ForecastChart } from './ForecastChart'
@@ -26,13 +26,7 @@ export default function ForecastingPage() {
   const [loading, setLoading] = useState<boolean>(true)
   const [refreshing, setRefreshing] = useState<boolean>(false)
   const [error, setError] = useState<string | null>(null)
-
-  // Otomatis pilih device pertama jika belum dipilih
-  useEffect(() => {
-    if (devices && devices.length > 0 && !selectedDeviceId) {
-      setSelectedDeviceId(devices[0].device_id)
-    }
-  }, [devices, selectedDeviceId])
+  const activeDeviceId = selectedDeviceId || devices?.[0]?.device_id || ''
 
   // Muat data forecast
   const loadForecast = useCallback(
@@ -48,8 +42,7 @@ export default function ForecastingPage() {
       setError(null)
 
       try {
-        const fetcher = isRefresh ? api.generateForecast : api.getForecast
-        const res = await fetcher(token, deviceId, horizon)
+        const res = await api.forecast(token, deviceId, horizon, 'energy')
         setForecastData(res)
       } catch (err) {
         setError(err instanceof Error ? err.message : 'Gagal memuat data peramalan energi.')
@@ -63,15 +56,38 @@ export default function ForecastingPage() {
 
   // Fetch data saat deviceId atau hours berubah
   useEffect(() => {
-    if (selectedDeviceId) {
-      void loadForecast(selectedDeviceId, hours)
-    }
-  }, [selectedDeviceId, hours, loadForecast])
+    if (!activeDeviceId) return
+    const timer = window.setTimeout(() => void loadForecast(activeDeviceId, hours), 0)
+    return () => window.clearTimeout(timer)
+  }, [activeDeviceId, hours, loadForecast])
 
-  const selectedDevice = devices?.find((d) => d.device_id === selectedDeviceId)
+  const selectedDevice = devices?.find((d) => d.device_id === activeDeviceId)
   const deviceDisplayName = selectedDevice
     ? `${selectedDevice.device_name || selectedDevice.device_id} (${selectedDevice.device_id})`
-    : selectedDeviceId || 'Pilih Device'
+    : activeDeviceId || 'Pilih Device'
+  const actual = forecastData?.actual ?? []
+  const predictions = forecastData?.predictions ?? []
+  const historical: HistoricalPoint[] = actual.map((point) => ({
+    time: point.time,
+    actual_kwh: point.value,
+  }))
+  const forecastPoints: ForecastPoint[] = predictions.map((point) => ({
+    time: point.forecast_time,
+    predicted_kwh: point.predicted_value,
+    confidence: point.confidence ?? 0,
+    model_used: point.model_used,
+  }))
+  const actualTotal = historical.reduce((total, point) => total + point.actual_kwh, 0)
+  const forecastTotal = forecastPoints.reduce((total, point) => total + point.predicted_kwh, 0)
+  const summary: ForecastSummary = {
+    total_actual_kwh: actualTotal,
+    avg_actual_kwh: historical.length ? actualTotal / historical.length : 0,
+    total_predicted_kwh: forecastTotal,
+    avg_predicted_kwh: forecastPoints.length ? forecastTotal / forecastPoints.length : 0,
+    avg_confidence: forecastPoints.length
+      ? forecastPoints.reduce((total, point) => total + point.confidence, 0) / forecastPoints.length
+      : 0,
+  }
 
   return (
     <div className="min-h-screen bg-gray-50/50 pb-16">
@@ -162,39 +178,41 @@ export default function ForecastingPage() {
         </Card>
 
         {/* Notifikasi Data Historis Tidak Cukup */}
-        {forecastData && !forecastData.has_sufficient_data && (
+        {forecastData && !forecastData.actual.length && (
           <Alert variant="warning">
             <p className="font-semibold text-amber-900">Data Historis Belum Cukup</p>
             <p className="mt-1 text-xs text-amber-800">
-              {forecastData.message ||
-                'Dibutuhkan minimal 3 jam pembacaan energi untuk menghasilkan model peramalan konsumsi.'}
+              Belum ada data aktual yang dapat digunakan untuk menampilkan forecast.
             </p>
           </Alert>
         )}
 
         {/* 1. Card Informasi Ringkasan (Current Energy, Predicted Energy, Forecast Accuracy, Estimated Peak) */}
         <ForecastStats
-          historical={forecastData?.historical ?? []}
-          forecast={forecastData?.forecast ?? []}
-          summary={forecastData?.summary}
+          historical={historical}
+          forecast={forecastPoints}
+          summary={summary}
           hours={hours}
-          modelUsed={forecastData?.model_used}
+          modelUsed={forecastData?.model_used ?? undefined}
         />
 
         {/* 2. Grafik Line Chart Perbandingan Actual vs Forecast */}
         <ForecastChart
-          historical={forecastData?.historical ?? []}
-          forecast={forecastData?.forecast ?? []}
+          actual={actual}
+          predictions={predictions}
           deviceLabel={deviceDisplayName}
-          hours={hours}
+          metricLabel="Energi"
+          unit="kWh"
+          horizonLabel={`${hours} jam`}
         />
 
         {/* 3. Tabel Forecast Details (Waktu, Nilai Aktual, Nilai Prediksi, Status/Trend) */}
         <ForecastTable
-          historical={forecastData?.historical ?? []}
-          forecast={forecastData?.forecast ?? []}
+          actual={actual}
+          predictions={predictions}
           deviceId={selectedDeviceId}
-          hours={hours}
+          metricLabel="Energi"
+          unit="kWh"
         />
       </main>
     </div>

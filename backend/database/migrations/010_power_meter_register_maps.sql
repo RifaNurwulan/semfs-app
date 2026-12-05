@@ -1,4 +1,3 @@
--- Configurable float32 holding-register address for each meter parameter.
 ALTER TABLE power_meters ADD COLUMN IF NOT EXISTS register_map JSONB;
 
 UPDATE power_meters AS meter

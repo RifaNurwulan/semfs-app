@@ -1,12 +1,3 @@
--- ============================================================
--- SEMF - Tabel pendukung (riwayat backup/restore, riwayat ekspor, registri model forecasting)
--- AMAN dijalankan berulang (idempotent). Jalankan setelah 001-007.
--- Hanya menambah tabel baru; tidak mengubah migrasi lama.
--- ============================================================
-
--- ------------------------------------------------------------
--- 1. BACKUP_HISTORY (riwayat backup/restore konfigurasi)
--- ------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS backup_history (
     id           BIGSERIAL PRIMARY KEY,
     performed_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
@@ -21,9 +12,6 @@ CREATE TABLE IF NOT EXISTS backup_history (
 CREATE INDEX IF NOT EXISTS idx_backup_history_performed_at ON backup_history (performed_at DESC);
 CREATE INDEX IF NOT EXISTS idx_backup_history_action ON backup_history (action, performed_at DESC);
 
--- ------------------------------------------------------------
--- 2. EXPORT_HISTORY (riwayat ekspor laporan)
--- ------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS export_history (
     id           BIGSERIAL PRIMARY KEY,
     performed_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
@@ -41,9 +29,6 @@ CREATE TABLE IF NOT EXISTS export_history (
 CREATE INDEX IF NOT EXISTS idx_export_history_exported_at ON export_history (exported_at DESC);
 CREATE INDEX IF NOT EXISTS idx_export_history_format ON export_history (format, exported_at DESC);
 
--- ------------------------------------------------------------
--- 3. FORECAST_MODELS (registri model AI untuk forecasting)
--- ------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS forecast_models (
     id            SERIAL PRIMARY KEY,
     model_name    VARCHAR(50)  NOT NULL UNIQUE,

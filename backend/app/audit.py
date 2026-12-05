@@ -1,11 +1,3 @@
-"""
-audit.py
---------
-Jejak aktivitas pengguna (NF-08). Dipanggil dari route tepat SEBELUM conn.commit(),
-sehingga catatan audit dan perubahan datanya tersimpan bersama-sama.
-JANGAN pernah memasukkan password, token, atau isi file ke parameter `detail`.
-"""
-
 from fastapi import Request
 
 

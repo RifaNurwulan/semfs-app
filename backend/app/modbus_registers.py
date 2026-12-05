@@ -1,7 +1,6 @@
-"""Shared Modbus holding-register map for three-phase power meters."""
-
 import math
 import struct
+from typing import Any
 from collections.abc import Mapping, Sequence
 
 MEASUREMENT_FIELDS = (
@@ -80,26 +79,12 @@ MAX_FLOAT32_REGISTER_ADDRESS = 65534
 
 
 class ModbusRegisterReadError(ValueError):
-    """Raised when a configured holding-register range cannot be read."""
+    pass
 
 
 def encode_float32(value: float) -> tuple[int, int]:
     packed = struct.pack(">f", value)
     return int.from_bytes(packed[:2], "big"), int.from_bytes(packed[2:], "big")
-
-
-def decode_measurements(registers: list[int]) -> dict[str, float]:
-    if len(registers) != REGISTER_COUNT:
-        raise ValueError(f"Expected {REGISTER_COUNT} registers, received {len(registers)}")
-
-    values = {}
-    for index, field in enumerate(MEASUREMENT_FIELDS):
-        high, low = registers[index * 2:index * 2 + 2]
-        value = struct.unpack(">f", struct.pack(">HH", high, low))[0]
-        if not math.isfinite(value):
-            raise ValueError(f"Invalid float value in Modbus register field {field}")
-        values[field] = value
-    return values
 
 
 def validate_register_map(register_map: Mapping[str, int]) -> dict[str, int]:
@@ -153,6 +138,9 @@ def validate_register_config(register_config: Sequence[Mapping]) -> list[dict]:
         register_type = item.get("register_type")
         address = item.get("address")
         data_type = item.get("data_type")
+        byte_order = item.get("byte_order", "big")
+        word_order = item.get("word_order", "big")
+        scale_factor = item.get("scale_factor", 1.0)
         if not isinstance(key, str) or not key or len(key) > 50:
             raise ValueError("Key parameter harus berisi 1-50 karakter")
         if key in seen_keys:
@@ -167,6 +155,12 @@ def validate_register_config(register_config: Sequence[Mapping]) -> list[dict]:
             raise ValueError(f"Alamat register {key} harus bilangan bulat nonnegatif")
         if data_type not in DATA_TYPE_FORMATS:
             raise ValueError(f"Format data parameter {key} tidak didukung")
+        if byte_order not in ("big", "little") or word_order not in ("big", "little"):
+            raise ValueError(f"Urutan byte/word parameter {key} harus big atau little")
+        if isinstance(scale_factor, bool) or not isinstance(scale_factor, (int, float)):
+            raise ValueError(f"Faktor skala parameter {key} harus berupa angka")
+        if not math.isfinite(scale_factor):
+            raise ValueError(f"Faktor skala parameter {key} harus finite")
         register_length = DATA_TYPE_FORMATS[data_type][1]
         if address + register_length > 65536:
             raise ValueError(f"Rentang register {key} melewati alamat maksimum 65535")
@@ -187,17 +181,31 @@ def validate_register_config(register_config: Sequence[Mapping]) -> list[dict]:
             "register_type": register_type,
             "address": address,
             "data_type": data_type,
+            "byte_order": byte_order,
+            "word_order": word_order,
+            "scale_factor": float(scale_factor),
         })
     return result
 
 
-def _decode_value(registers: Sequence[int], data_type: str) -> float:
+def _decode_value(
+    registers: Sequence[int],
+    data_type: str,
+    byte_order: str = "big",
+    word_order: str = "big",
+) -> float:
     format_string, register_length = DATA_TYPE_FORMATS[data_type]
     if len(registers) != register_length:
         raise ModbusRegisterReadError(
             f"Data {data_type} membutuhkan {register_length} register, menerima {len(registers)}"
         )
-    packed = b"".join(register.to_bytes(2, "big") for register in registers)
+    ordered_registers = list(registers)
+    if word_order == "little":
+        ordered_registers.reverse()
+    packed = b"".join(
+        register.to_bytes(2, "big")[::1 if byte_order == "big" else -1]
+        for register in ordered_registers
+    )
     value = struct.unpack(format_string, packed)[0]
     if not math.isfinite(value):
         raise ModbusRegisterReadError(f"Nilai {data_type} tidak valid")
@@ -246,5 +254,67 @@ def read_measurements(client, unit: int, register_config: Mapping | Sequence[Map
                     f"Register {item['address']}-{item['address'] + length - 1} "
                     f"untuk {item['key']} tidak lengkap"
                 )
-            values[item["key"]] = _decode_value(raw, item["data_type"])
+            value = (
+                _decode_value(raw, item["data_type"], item["byte_order"], item["word_order"])
+                * item["scale_factor"]
+            )
+            if not math.isfinite(value):
+                raise ModbusRegisterReadError(f"Nilai hasil skala untuk {item['key']} tidak valid")
+            values[item["key"]] = value
+    return values
+
+
+async def read_measurements_async(
+    client: Any,
+    unit: int,
+    register_config: Mapping | Sequence[Mapping],
+) -> dict[str, float]:
+    if isinstance(register_config, Mapping):
+        register_config = register_config_from_map(register_config)
+    configuration = validate_register_config(register_config)
+    ranges = []
+    for item in sorted(configuration, key=lambda entry: (entry["register_type"], entry["address"])):
+        register_length = DATA_TYPE_FORMATS[item["data_type"]][1]
+        start = item["address"]
+        end = start + register_length
+        if (
+            ranges
+            and ranges[-1][0] == item["register_type"]
+            and start <= ranges[-1][2]
+            and max(ranges[-1][2], end) - ranges[-1][1] <= 125
+        ):
+            ranges[-1][2] = max(ranges[-1][2], end)
+            ranges[-1][3].append(item)
+        else:
+            ranges.append([item["register_type"], start, end, [item]])
+
+    values = {}
+    for register_type, start, end, parameters in ranges:
+        reader = (
+            client.read_holding_registers
+            if register_type == "holding"
+            else client.read_input_registers
+        )
+        response = await reader(address=start, count=end - start, slave=unit)
+        if response.isError():
+            raise ModbusRegisterReadError(
+                f"Pembacaan {register_type} register {start}-{end - 1} gagal: {response}"
+            )
+        registers = response.registers
+        for item in parameters:
+            offset = item["address"] - start
+            length = DATA_TYPE_FORMATS[item["data_type"]][1]
+            raw = registers[offset:offset + length]
+            if len(raw) != length:
+                raise ModbusRegisterReadError(
+                    f"Register {item['address']}-{item['address'] + length - 1} "
+                    f"untuk {item['key']} tidak lengkap"
+                )
+            value = (
+                _decode_value(raw, item["data_type"], item["byte_order"], item["word_order"])
+                * item["scale_factor"]
+            )
+            if not math.isfinite(value):
+                raise ModbusRegisterReadError(f"Nilai hasil skala untuk {item['key']} tidak valid")
+            values[item["key"]] = value
     return values

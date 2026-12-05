@@ -1,6 +1,3 @@
--- ------------------------------------------------------------
--- 1. TRIGGER: auto-update kolom updated_at di tabel users
--- ------------------------------------------------------------
 CREATE OR REPLACE FUNCTION set_updated_at()
 RETURNS TRIGGER AS $$
 BEGIN
@@ -15,10 +12,6 @@ CREATE TRIGGER trg_users_updated_at
     FOR EACH ROW
     EXECUTE FUNCTION set_updated_at();
 
--- ------------------------------------------------------------
--- 2. TRIGGER: auto-update status & last_seen_at di power_meters
---    setiap kali ada data baru masuk ke energy_readings (F-02, F-03)
--- ------------------------------------------------------------
 CREATE OR REPLACE FUNCTION update_device_last_seen()
 RETURNS TRIGGER AS $$
 BEGIN
@@ -36,10 +29,6 @@ CREATE TRIGGER trg_energy_readings_last_seen
     FOR EACH ROW
     EXECUTE FUNCTION update_device_last_seen();
 
--- ------------------------------------------------------------
--- 3. TRIGGER: auto-catat log saat status device berubah
---    (mendukung Maintenance module F-02/F-03 di dokumen konstruksi)
--- ------------------------------------------------------------
 CREATE OR REPLACE FUNCTION log_device_status_change()
 RETURNS TRIGGER AS $$
 BEGIN
@@ -65,9 +54,6 @@ CREATE TRIGGER trg_power_meters_status_log
     FOR EACH ROW
     EXECUTE FUNCTION log_device_status_change();
 
--- ------------------------------------------------------------
--- 4. VIEW: data 1 jam terakhir per device (buat halaman Monitoring)
--- ------------------------------------------------------------
 CREATE OR REPLACE VIEW v_energy_readings_last_hour AS
 SELECT
     er.time,
@@ -83,9 +69,6 @@ JOIN power_meters pm ON pm.device_id = er.device_id
 WHERE er.time >= now() - INTERVAL '1 hour'
 ORDER BY er.time DESC;
 
--- ------------------------------------------------------------
--- 5. VIEW: status device terkini (buat Dashboard & Maintenance page)
--- ------------------------------------------------------------
 CREATE OR REPLACE VIEW v_device_status AS
 SELECT
     device_id,
@@ -100,11 +83,6 @@ SELECT
     END AS data_freshness
 FROM power_meters;
 
--- ------------------------------------------------------------
--- 6. MATERIALIZED VIEW: agregasi per jam (pakai TimescaleDB
---    continuous aggregate, auto-refresh, buat chart & forecasting
---    supaya query < 2 detik sesuai NF-01)
--- ------------------------------------------------------------
 CREATE MATERIALIZED VIEW IF NOT EXISTS mv_energy_hourly
 WITH (timescaledb.continuous) AS
 SELECT
@@ -119,7 +97,6 @@ FROM energy_readings
 GROUP BY device_id, bucket
 WITH NO DATA;
 
--- Kebijakan auto-refresh continuous aggregate tiap 30 menit
 SELECT add_continuous_aggregate_policy(
     'mv_energy_hourly',
     start_offset      => INTERVAL '3 hours',
@@ -128,10 +105,6 @@ SELECT add_continuous_aggregate_policy(
     if_not_exists     => TRUE
 );
 
--- ------------------------------------------------------------
--- 7. MATERIALIZED VIEW: agregasi harian (buat Export Laporan F-11
---    dan halaman Forecasting yang butuh data historis ringkas)
--- ------------------------------------------------------------
 CREATE MATERIALIZED VIEW IF NOT EXISTS mv_energy_daily
 WITH (timescaledb.continuous) AS
 SELECT
@@ -153,10 +126,3 @@ SELECT add_continuous_aggregate_policy(
     schedule_interval => INTERVAL '6 hours',
     if_not_exists     => TRUE
 );
-
--- ============================================================
--- Selesai. Cek hasil dengan:
---   \dv                                  -> lihat semua view
---   SELECT * FROM v_device_status;       -> tes view biasa
---   SELECT * FROM mv_energy_hourly;      -> tes continuous aggregate (masih kosong sampai ada data)
--- ============================================================

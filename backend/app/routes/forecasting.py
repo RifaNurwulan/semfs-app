@@ -1,263 +1,329 @@
-"""
-routes/forecasting.py
----------------------
-Modul Forecasting Konsumsi Energi (F-04, F-07).
-Alur: energy_readings -> forecasting process -> forecast_results -> API -> Frontend
-"""
-
-import math
+import hashlib
+import logging
+import threading
 from datetime import datetime, timedelta, timezone
-from typing import Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+import psycopg2
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, status
+from psycopg2.extras import Json, RealDictCursor
 
+from ..config import DATABASE_URL
 from ..database import get_db
-from ..deps import get_current_user
-from ..schemas import (
-    ForecastPoint,
-    ForecastResponse,
-    ForecastSummary,
-    HistoricalPoint,
-)
+from ..deps import get_current_user, require_roles
+from ..forecast_models import make_forecast
+from ..sample_data import sample_energy_series
+from ..schemas import ForecastTrainingRequest
 
 router = APIRouter(prefix="/forecasting", tags=["Forecasting"])
-
-MODEL_NAME = "ARIMA / Linear-Trend"
-
-
-def _calculate_forecast(history: list[tuple[datetime, float]], horizon_hours: int) -> tuple[list[dict], float]:
-    """
-    Menghitung prediksi konsumsi energi untuk H jam ke depan berdasarkan data historis per jam.
-    Menggunakan kombinasi Weighted Recent Average, Linear Trend dengan Damping Factor,
-    serta perhitungan Residual Standard Error untuk skor Confidence.
-    """
-    n = len(history)
-    if n < 3:
-        return [], 0.0
-
-    y = [h[1] for h in history]
-    t = list(range(n))
-    t_bar = sum(t) / n
-    y_bar = sum(y) / n
-
-    denom = sum((ti - t_bar) ** 2 for ti in t)
-    slope = sum((ti - t_bar) * (yi - y_bar) for ti, yi in zip(t, y)) / denom if denom > 0 else 0.0
-    intercept = y_bar - slope * t_bar
-
-    # Perhitungan residual dan confidence score
-    residuals = [yi - (slope * ti + intercept) for ti, yi in zip(t, y)]
-    rmse = math.sqrt(sum(r ** 2 for r in residuals) / n)
-    cv = (rmse / y_bar) if y_bar > 0 else 0.05
-    base_confidence = max(0.70, min(0.98, 1.0 - cv))
-
-    # Titik terakhir sebagai jangkar
-    last_time, last_kwh = history[-1]
-
-    # Weighted average dari 3 data point terbaru untuk baseline yang halus
-    recent_kwh = y[-1]
-    if n >= 3:
-        recent_kwh = 0.5 * y[-1] + 0.3 * y[-2] + 0.2 * y[-3]
-    elif n == 2:
-        recent_kwh = 0.6 * y[-1] + 0.4 * y[-2]
-
-    # Deteksi pola jam-dalam-hari (diurnal factor) jika data cukup panjang (>= 24 jam)
-    hour_factors = {}
-    if n >= 24:
-        by_hour = {}
-        for dt, val in history:
-            by_hour.setdefault(dt.hour, []).append(val)
-        for h, vals in by_hour.items():
-            hour_factors[h] = (sum(vals) / len(vals)) / y_bar if y_bar > 0 else 1.0
-
-    forecast_points = []
-    # Damping factor agar tren tidak divergen tidak wajar pada horizon panjang
-    damping = 0.95
-
-    for h in range(1, horizon_hours + 1):
-        future_time = last_time + timedelta(hours=h)
-        trend_component = slope * h * (damping ** h)
-        pred = recent_kwh + trend_component
-
-        # Terapkan penyesuaian siklus harian jika tersedia
-        if future_time.hour in hour_factors:
-            pred *= hour_factors[future_time.hour]
-
-        # Batas bawah energi tidak boleh negatif
-        pred = max(0.01, round(pred, 4))
-        conf = max(0.50, round(base_confidence * (0.995 ** h), 4))
-
-        forecast_points.append({
-            "forecast_time": future_time,
-            "predicted_energy": pred,
-            "confidence": conf,
-            "model_used": MODEL_NAME,
-        })
-
-    return forecast_points, base_confidence
+log = logging.getLogger(__name__)
+_training_lock = threading.Lock()
+_training_state: dict[tuple[str, str], dict] = {}
+METRIC_COLUMNS = {
+    "energy": None,
+    "tegangan": "tegangan",
+    "arus": "arus",
+    "daya": "daya",
+    "frekuensi": "frekuensi",
+    "power_factor": "power_factor",
+    "temperatur": "temperatur",
+    "efisiensi": "efisiensi",
+}
 
 
-@router.get("", response_model=ForecastResponse)
-def get_forecast(
-    device_id: Optional[str] = Query(None, description="ID Device Power Meter (default: device pertama)"),
-    hours: int = Query(6, ge=1, le=72, description="Horizon peramalan dalam jam (6, 12, 24)"),
-    user: dict = Depends(get_current_user),
-    conn=Depends(get_db),
-):
-    """
-    Ambil atau hasilkan peramalan konsumsi energi untuk power meter yang dipilih.
-    Dapat diakses oleh semua role terotentikasi (admin, operator, viewer).
-    """
-    with conn.cursor() as cur:
-        # 1. Tentukan device target
-        if not device_id:
-            cur.execute("SELECT device_id, device_name FROM power_meters ORDER BY device_id ASC LIMIT 1")
-            first_dev = cur.fetchone()
-            if not first_dev:
-                return ForecastResponse(
-                    device_id="",
-                    device_name="Tidak Ada Device",
-                    hours=hours,
-                    has_sufficient_data=False,
-                    message="Belum ada perangkat power meter yang terdaftar dalam sistem.",
-                    model_used=MODEL_NAME,
-                    generated_at=datetime.now(timezone.utc),
-                    historical=[],
-                    forecast=[],
-                    summary=None,
-                )
-            target_device_id = first_dev["device_id"]
-            device_name = first_dev.get("device_name")
-        else:
-            cur.execute("SELECT device_id, device_name FROM power_meters WHERE device_id = %s", (device_id,))
-            dev = cur.fetchone()
-            if not dev:
-                raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Device {device_id} tidak ditemukan")
-            target_device_id = dev["device_id"]
-            device_name = dev.get("device_name")
-
-        # 2. Ambil data historis per jam dari energy_readings
-        cur.execute(
-            """
-            SELECT
-                time_bucket('1 hour', time) AS bucket,
-                AVG(daya) AS avg_power_w,
-                COUNT(*)  AS sample_count
+def _training_values(cur, device_id: str, metric: str = "energy") -> tuple[list[float], bool]:
+    if metric not in METRIC_COLUMNS:
+        raise ValueError("Parameter forecasting tidak dikenal")
+    column = METRIC_COLUMNS[metric]
+    if column is None:
+        query = """
+            WITH readings AS (
+                SELECT time, energy,
+                       LAG(energy) OVER (ORDER BY time) AS previous_energy
+                FROM energy_readings
+                WHERE device_id = %s
+                  AND energy IS NOT NULL
+                  AND time >= now() - INTERVAL '30 days'
+            )
+            SELECT SUM(GREATEST(energy - previous_energy, 0)) AS value
+            FROM readings
+            WHERE previous_energy IS NOT NULL
+            GROUP BY time_bucket('1 hour', time)
+            ORDER BY time_bucket('1 hour', time) DESC
+            LIMIT 720
+        """
+    else:
+        query = f"""
+            SELECT AVG({column}) AS value
             FROM energy_readings
             WHERE device_id = %s
-            GROUP BY bucket
-            ORDER BY bucket ASC
-            """,
-            (target_device_id,),
-        )
-        rows = cur.fetchall()
+              AND {column} IS NOT NULL
+              AND time >= now() - INTERVAL '30 days'
+            GROUP BY time_bucket('1 hour', time)
+            ORDER BY time_bucket('1 hour', time) DESC
+            LIMIT 720
+        """
+    cur.execute(query, (device_id,))
+    values = [float(row["value"]) for row in reversed(cur.fetchall()) if row["value"] is not None]
+    if values:
+        return values, False
+    if metric == "energy":
+        return [value for _, value in sample_energy_series(device_id)], True
+    return [], False
 
-    historical_points: list[HistoricalPoint] = []
-    history_tuples: list[tuple[datetime, float]] = []
 
-    for r in rows:
-        bucket = r["bucket"]
-        avg_power = float(r["avg_power_w"] or 0.0)
-        # 1 kW = 1000 W; 1 kW selama 1 jam = 1 kWh
-        actual_kwh = round(avg_power / 1000.0, 4)
-        historical_points.append(
-            HistoricalPoint(time=bucket, actual_kwh=actual_kwh, power_w=round(avg_power, 2))
-        )
-        history_tuples.append((bucket, actual_kwh))
+def _model_name(device_id: str, metric: str = "energy") -> str:
+    if metric == "energy":
+        return f"{device_id[:30]}-{hashlib.sha256(device_id.encode('utf-8')).hexdigest()[:10]}"
+    suffix = hashlib.sha256(device_id.encode("utf-8")).hexdigest()[:8]
+    return f"{device_id[:25]}-{suffix}-{metric}"
 
-    now_utc = datetime.now(timezone.utc)
 
-    # 3. Validasi kecukupan data historis
-    if len(history_tuples) < 3:
-        return ForecastResponse(
-            device_id=target_device_id,
-            device_name=device_name,
-            hours=hours,
-            has_sufficient_data=False,
-            message=(
-                f"Data historis untuk device '{target_device_id}' belum cukup (ditemukan {len(history_tuples)} titik jam, "
-                "minimal diperlukan 3 jam data pembacaan). Pastikan modbus reader berjalan dan mengumpulkan data."
-            ),
-            model_used=MODEL_NAME,
-            generated_at=now_utc,
-            historical=historical_points,
-            forecast=[],
-            summary=None,
-        )
-
-    # 4. Jalankan proses forecasting
-    forecast_raw, base_conf = _calculate_forecast(history_tuples, hours)
-
-    # 5. Simpan hasil prediksi ke tabel forecast_results
-    with conn.cursor() as cur:
-        # Bersihkan prediksi masa depan lama untuk device ini agar konsisten
-        cur.execute("DELETE FROM forecast_results WHERE device_id = %s", (target_device_id,))
-        for f in forecast_raw:
+def train_device(device_id: str, user_id: int, horizon: int, metric: str = "energy") -> None:
+    state_key = (device_id, metric)
+    with _training_lock:
+        _training_state[state_key] = {"status": "running", "error": None}
+    conn = None
+    try:
+        conn = psycopg2.connect(DATABASE_URL, cursor_factory=RealDictCursor)
+        with conn.cursor() as cur:
+            values, is_sample_data = _training_values(cur, device_id, metric)
+            if not values:
+                raise ValueError(f"Tidak ada data aktual untuk parameter {metric}")
+        result = make_forecast(values, horizon)
+        now = datetime.now(timezone.utc)
+        model_name = _model_name(device_id, metric)
+        with conn.cursor() as cur:
             cur.execute(
                 """
-                INSERT INTO forecast_results (
-                    device_id, forecast_time, predicted_energy, confidence, model_used, generated_at
-                )
-                VALUES (%s, %s, %s, %s, %s, %s)
+                INSERT INTO forecast_models
+                    (model_name, model_type, version, description, is_active, trained_at,
+                     trained_by, hyperparams, metrics, updated_at)
+                VALUES (%s, %s, '1', %s, TRUE, now(), %s, %s, %s, now())
+                ON CONFLICT (model_name) DO UPDATE SET
+                    model_type = EXCLUDED.model_type,
+                    description = EXCLUDED.description,
+                    is_active = TRUE,
+                    trained_at = now(),
+                    trained_by = EXCLUDED.trained_by,
+                    hyperparams = EXCLUDED.hyperparams,
+                    metrics = EXCLUDED.metrics,
+                    updated_at = now()
                 """,
                 (
-                    target_device_id,
-                    f["forecast_time"],
-                    f["predicted_energy"],
-                    f["confidence"],
-                    f["model_used"],
-                    now_utc,
+                    model_name,
+                    "SeasonalNaive" if result["selected_model"] == "seasonal_naive" else "ARIMA" if result["selected_model"] in {"ar1", "arima"} else "Other",
+                    f"Model {result['selected_model']} untuk {metric} device {device_id}",
+                    user_id,
+                    Json({
+                        "device_id": device_id,
+                        "metric": metric,
+                        "horizon": horizon,
+                        "data_source": "sample" if is_sample_data else "database",
+                        "model_state": result["model_state"],
+                    }),
+                    Json(result["metrics"]),
                 ),
             )
+            cur.executemany(
+                """
+                INSERT INTO forecast_results
+                    (device_id, forecast_time, predicted_energy, confidence, model_used, generated_at)
+                VALUES (%s, %s, %s, %s, %s, %s)
+                """,
+                [
+                    (
+                        device_id,
+                        now + timedelta(hours=offset),
+                        prediction,
+                        result["confidence"],
+                        f"{metric}:{result['selected_model']}",
+                        now,
+                    )
+                    for offset, prediction in enumerate(result["predictions"], start=1)
+                ],
+            )
         conn.commit()
-
-    # 6. Susun output forecast points dan summary
-    forecast_points = [
-        ForecastPoint(
-            time=f["forecast_time"],
-            predicted_kwh=f["predicted_energy"],
-            confidence=f["confidence"],
-            model_used=f["model_used"],
-        )
-        for f in forecast_raw
-    ]
-
-    tot_actual = sum(p.actual_kwh for p in historical_points)
-    avg_actual = tot_actual / len(historical_points) if historical_points else 0.0
-
-    tot_pred = sum(p.predicted_kwh for p in forecast_points)
-    avg_pred = tot_pred / len(forecast_points) if forecast_points else 0.0
-    avg_conf = sum(p.confidence for p in forecast_points) / len(forecast_points) if forecast_points else base_conf
-
-    summary = ForecastSummary(
-        total_actual_kwh=round(tot_actual, 4),
-        avg_actual_kwh=round(avg_actual, 4),
-        total_predicted_kwh=round(tot_pred, 4),
-        avg_predicted_kwh=round(avg_pred, 4),
-        avg_confidence=round(avg_conf, 4),
-    )
-
-    return ForecastResponse(
-        device_id=target_device_id,
-        device_name=device_name,
-        hours=hours,
-        has_sufficient_data=True,
-        message=None,
-        model_used=MODEL_NAME,
-        generated_at=now_utc,
-        historical=historical_points,
-        forecast=forecast_points,
-        summary=summary,
-    )
+        with _training_lock:
+            _training_state[state_key] = {
+                "status": "completed",
+                "error": None,
+                "generated_at": now.isoformat(),
+            }
+    except Exception:
+        if conn is not None:
+            conn.rollback()
+        log.exception("Forecast training failed for device %s", device_id)
+        with _training_lock:
+            _training_state[state_key] = {
+                "status": "failed",
+                "error": "Training gagal. Periksa log backend.",
+            }
+    finally:
+        if conn is not None:
+            conn.close()
 
 
-@router.post("/generate", response_model=ForecastResponse)
-def generate_forecast(
-    device_id: Optional[str] = Query(None, description="ID Device Power Meter"),
-    hours: int = Query(6, ge=1, le=72, description="Horizon peramalan dalam jam"),
-    user: dict = Depends(get_current_user),
+@router.post("/train", status_code=status.HTTP_202_ACCEPTED)
+def request_training(
+    body: ForecastTrainingRequest,
+    background_tasks: BackgroundTasks,
+    user=Depends(require_roles("admin", "operator")),
     conn=Depends(get_db),
 ):
-    """
-    Hitung ulang dan segarkan data peramalan untuk device yang diminta.
-    """
-    return get_forecast(device_id=device_id, hours=hours, user=user, conn=conn)
+    with conn.cursor() as cur:
+        cur.execute("SELECT 1 FROM power_meters WHERE device_id = %s", (body.device_id,))
+        if cur.fetchone() is None:
+            raise HTTPException(status_code=404, detail="Perangkat tidak ditemukan")
+        values, _ = _training_values(cur, body.device_id, body.metric)
+        if not values:
+            raise HTTPException(
+                status_code=422,
+                detail=f"Belum ada data aktual untuk parameter {body.metric}",
+            )
+    with _training_lock:
+        if _training_state.get((body.device_id, body.metric), {}).get("status") in {"queued", "running"}:
+            raise HTTPException(status_code=409, detail="Training untuk perangkat ini sedang berjalan")
+        _training_state[(body.device_id, body.metric)] = {"status": "queued", "error": None}
+    background_tasks.add_task(train_device, body.device_id, user["id"], body.horizon, body.metric)
+    return {
+        "device_id": body.device_id,
+        "status": "queued",
+        "horizon": body.horizon,
+        "metric": body.metric,
+    }
+
+
+@router.get("/training/{device_id}")
+def training_status(
+    device_id: str,
+    metric: str = "energy",
+    user=Depends(get_current_user),
+    conn=Depends(get_db),
+):
+    if metric not in METRIC_COLUMNS:
+        raise HTTPException(status_code=422, detail="Parameter forecasting tidak dikenal")
+    with _training_lock:
+        state = _training_state.get((device_id, metric))
+    if state is not None:
+        return {"device_id": device_id, **state}
+    with conn.cursor() as cur:
+        cur.execute(
+            "SELECT trained_at FROM forecast_models WHERE model_name = %s AND is_active",
+            (_model_name(device_id, metric),),
+        )
+        model = cur.fetchone()
+    if model is None:
+        return {"device_id": device_id, "status": "idle", "error": None}
+    return {
+        "device_id": device_id,
+        "status": "completed",
+        "error": None,
+        "generated_at": model["trained_at"].isoformat() if model["trained_at"] else None,
+    }
+
+
+@router.get("")
+def get_forecast(
+    device_id: str = Query(..., min_length=2, max_length=50),
+    horizon: int = Query(24, ge=1, le=720),
+    metric: str = "energy",
+    user=Depends(get_current_user),
+    conn=Depends(get_db),
+):
+    if metric not in METRIC_COLUMNS:
+        raise HTTPException(status_code=422, detail="Parameter forecasting tidak dikenal")
+    with conn.cursor() as cur:
+        model_name = _model_name(device_id, metric)
+        model_tokens = [f"{metric}:ar1", f"{metric}:moving_average"]
+        if metric == "energy":
+            model_tokens.extend(("ar1", "moving_average"))
+        cur.execute(
+            """
+            WITH latest AS (
+                SELECT MAX(generated_at) AS generated_at
+                FROM forecast_results
+                WHERE device_id = %s AND model_used = ANY(%s)
+            )
+            SELECT forecast_results.forecast_time,
+                   forecast_results.predicted_energy,
+                   forecast_results.confidence,
+                   forecast_results.model_used,
+                   forecast_results.generated_at
+            FROM forecast_results, latest
+            WHERE device_id = %s AND forecast_results.generated_at = latest.generated_at
+              AND forecast_results.model_used = ANY(%s)
+            ORDER BY forecast_time
+            LIMIT %s
+            """,
+            (device_id, model_tokens, device_id, model_tokens, horizon),
+        )
+        predictions = cur.fetchall()
+        column = METRIC_COLUMNS[metric]
+        if column is None:
+            actual_query = """
+                WITH readings AS (
+                    SELECT time, energy,
+                           LAG(energy) OVER (ORDER BY time) AS previous_energy
+                    FROM energy_readings
+                    WHERE device_id = %s
+                      AND energy IS NOT NULL
+                      AND time >= now() - INTERVAL '31 days'
+                )
+                SELECT time_bucket('1 hour', time) AS time,
+                       SUM(GREATEST(energy - previous_energy, 0)) AS value
+                FROM readings
+                WHERE previous_energy IS NOT NULL
+                  AND time >= now() - INTERVAL '30 days'
+                GROUP BY time_bucket('1 hour', time)
+                ORDER BY time
+            """
+        else:
+            actual_query = f"""
+                SELECT time_bucket('1 hour', time) AS time, AVG({column}) AS value
+                FROM energy_readings
+                WHERE device_id = %s
+                  AND {column} IS NOT NULL
+                  AND time >= now() - INTERVAL '30 days'
+                GROUP BY time_bucket('1 hour', time)
+                ORDER BY time
+            """
+        cur.execute(actual_query, (device_id,))
+        actual = cur.fetchall()
+        is_sample_data = False
+        stored_model = predictions[0]["model_used"] if predictions else None
+        model_used = stored_model.split(":")[-1] if stored_model else None
+        metrics = None
+        model_state = None
+        training_data_source = None
+        if model_used:
+            cur.execute(
+                """
+                SELECT metrics, hyperparams FROM forecast_models
+                WHERE model_name = %s
+                """,
+                (model_name,),
+            )
+            model = cur.fetchone()
+            metrics = model["metrics"] if model else None
+            hyperparams = (model["hyperparams"] or {}) if model else {}
+            model_state = hyperparams.get("model_state")
+            training_data_source = hyperparams.get("data_source")
+        cur.execute("SELECT price_per_kwh FROM system_settings WHERE id = 1")
+        tariff = cur.fetchone()
+        if tariff is None:
+            raise HTTPException(status_code=503, detail="Pengaturan tarif belum tersedia")
+    return {
+        "device_id": device_id,
+        "model_used": model_used,
+        "metrics": metrics,
+        "model_state": model_state,
+        "is_sample_data": is_sample_data,
+        "training_data_source": training_data_source,
+        "price_per_kwh": float(tariff["price_per_kwh"]),
+        "actual": [{"time": row["time"], "value": row["value"]} for row in actual],
+        "predictions": [
+            {**row, "predicted_value": row["predicted_energy"], "model_used": row["model_used"].split(":")[-1]}
+            for row in predictions
+        ],
+        "metric": metric,
+    }

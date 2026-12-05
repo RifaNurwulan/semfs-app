@@ -1,4 +1,5 @@
 export type Role = 'admin' | 'operator' | 'viewer'
+export type EmploymentStatus = 'tetap' | 'kontrak' | 'magang' | 'lainnya'
 export type Severity = 'info' | 'warning' | 'critical'
 
 export interface User {
@@ -6,7 +7,7 @@ export interface User {
   username: string
   email: string
   role: Role
-  employment_status: 'tetap' | 'kontrak' | 'magang' | 'lainnya' | null
+  employment_status: EmploymentStatus | null
   department: string | null
   created_at: string
   has_avatar: boolean
@@ -57,6 +58,8 @@ export interface NewUserPayload {
   username: string
   email: string
   password: string
+  employment_status?: EmploymentStatus | null
+  department?: string | null
 }
 
 export type DeviceStatus = 'online' | 'offline' | 'error'
@@ -200,6 +203,47 @@ export interface EnergyTariff {
   price_per_kwh: number
 }
 
+export type ExportFormat = 'csv' | 'json' | 'pdf'
+
+export interface ExportHistoryItem {
+  id: number
+  format: ExportFormat
+  period_start: string | null
+  period_end: string | null
+  device_id: string | null
+  filename: string | null
+  row_count: number
+  status: 'success' | 'failed'
+  exported_at: string
+  performed_by: string | null
+}
+
+export interface ExportSummaryDevice {
+  device_id: string
+  device_name: string | null
+  location: string | null
+  sample_count: number
+  avg_power_w: number | null
+  peak_power_w: number | null
+  avg_voltage_v: number | null
+  avg_current_a: number | null
+  avg_power_factor: number | null
+  energy_kwh: number
+  cost: number
+}
+
+export interface ExportSummary {
+  period_start: string
+  period_end: string
+  device_id: string | null
+  price_per_kwh: number
+  total_energy_kwh: number
+  total_cost: number
+  total_samples: number
+  devices: ExportSummaryDevice[]
+  generated_at: string
+}
+
 export interface SystemSettings {
   timezone: 'Asia/Jakarta' | 'Asia/Makassar' | 'Asia/Jayapura' | 'UTC'
   language: 'id' | 'en'
@@ -282,36 +326,24 @@ export interface ForecastSummary {
 
 export interface ForecastResponse {
   device_id: string
-  device_name?: string | null
-  hours: number
-  has_sufficient_data: boolean
-  message?: string | null
-  model_used: string
-  generated_at: string
-  historical: HistoricalPoint[]
-  forecast: ForecastPoint[]
-  summary?: ForecastSummary | null
+  model_used: string | null
+  metrics: Record<string, { mape: number }> | null
+  training_data_source: string | null
+  price_per_kwh: number
+  actual: Array<{ time: string; value: number }>
+  predictions: Array<{
+    forecast_time: string
+    predicted_value: number
+    confidence: number | null
+    model_used: string
+  }>
+  metric: string
 }
-
-export type ExportFormat = 'csv' | 'json' | 'pdf'
 
 export interface ExportParams {
   start: string // contoh: 2026-12-01T00:00:00 (dianggap WIB)
   end: string
   deviceId?: string
-}
-
-export interface ExportHistoryItem {
-  id: number
-  format: ExportFormat
-  period_start: string | null
-  period_end: string | null
-  device_id: string | null
-  filename: string | null
-  row_count: number
-  status: 'success' | 'failed'
-  exported_at: string
-  performed_by: string | null
 }
 
 export interface ReportDevice {
@@ -412,7 +444,7 @@ async function request<T>(
 }
 
 export const api = {
-    exportHistory: (token: string, limit = 20) =>
+  legacyExportHistory: (token: string, limit = 20) =>
     request<ExportHistoryItem[]>(`/export/history?limit=${limit}`, { token }),
   reportSummary: (token: string, params: ExportParams) =>
     request<ReportSummary>(`/export/report?${exportQuery(params)}`, { token }),
@@ -482,6 +514,23 @@ export const api = {
     }),
   forecastTrainingStatus: (token: string, deviceId: string, metric: string) =>
     request<TrainingStatus>(`/forecasting/training/${encodeURIComponent(deviceId)}?metric=${encodeURIComponent(metric)}`, { token }),
+  simulateEfficiency: (token: string, deviceIds: string[], startTime?: string, endTime?: string) => {
+    const q = new URLSearchParams()
+    deviceIds.forEach((id) => q.append('device_ids', id))
+    if (startTime) q.set('start_time', startTime)
+    if (endTime) q.set('end_time', endTime)
+    return request<{
+      baseline_energy_kwh: number
+      simulated_energy_kwh: number
+      saved_energy_kwh: number
+      saved_percent: number
+      baseline_cost_idr: number
+      simulated_cost_idr: number
+      saved_cost_idr: number
+      price_per_kwh: number
+      items: Array<{ device_id: string; device_name: string | null; energy_kwh: number; avg_power_w: number; simulated_off: boolean; simulated_energy_kwh: number; cost_idr: number; simulated_cost_idr: number }>
+    }>(`/simulation/efficiency?${q}`, { token })
+  },
   anomalies: (token: string, deviceId?: string, startTime?: string, endTime?: string) => {
     const query = new URLSearchParams()
     if (deviceId) query.set('device_id', deviceId)
@@ -501,7 +550,7 @@ export const api = {
   },
   exportEnergy: (
     token: string,
-    format: 'csv' | 'json',
+    format: 'csv' | 'json' | 'pdf',
     startTime: string,
     endTime: string,
     deviceId?: string,
@@ -512,6 +561,13 @@ export const api = {
     metrics.forEach((metric) => query.append('metrics', metric))
     return request<Blob>(`/exports/energy.${format}?${query}`, { token, responseType: 'blob' })
   },
+  exportSummary: (token: string, startTime: string, endTime: string, deviceId?: string) => {
+    const query = new URLSearchParams({ start_time: startTime, end_time: endTime })
+    if (deviceId) query.set('device_id', deviceId)
+    return request<ExportSummary>(`/exports/summary?${query}`, { token })
+  },
+  exportHistory: (token: string, limit = 10, offset = 0) =>
+    request<ExportHistoryItem[]>(`/exports/history?limit=${limit}&offset=${offset}`, { token }),
   createDevice: (token: string, payload: DevicePayload & { device_id: string }) =>
     request<Device>('/devices', { method: 'POST', body: payload, token }),
   updateDevice: (token: string, deviceId: string, payload: Partial<DevicePayload>) =>
@@ -521,8 +577,8 @@ export const api = {
   testDevice: (token: string, deviceId: string) =>
     request<ProbeResult>(`/devices/${encodeURIComponent(deviceId)}/test`, { method: 'POST', token }),
 
-  auditLogs: (token: string, opts: { beforeId?: number | null; action?: string } = {}) => {
-    const q = new URLSearchParams({ limit: '25' })
+  auditLogs: (token: string, opts: { beforeId?: number | null; action?: string; limit?: number } = {}) => {
+    const q = new URLSearchParams({ limit: String(opts.limit ?? 10) })
     if (opts.beforeId) q.set('before_id', String(opts.beforeId))
     if (opts.action) q.set('action', opts.action)
     return request<AuditLogList>(`/maintenance/audit-logs?${q}`, { token })
@@ -541,7 +597,7 @@ export const api = {
   sendSupport: (payload: { name: string; email: string; message: string }) =>
     request<{ message: string }>('/support', { method: 'POST', body: payload }),
   listSupport: (token: string) => request<SupportRequest[]>('/support?limit=50', { token }),
-  setSupportStatus: (token: string, id: number, status: SupportRequest['status']) =>
+  setSupportStatus: (token: string, id: number, status: 'resolved') =>
     request<SupportRequest>(`/support/${id}`, { method: 'PATCH', body: { status }, token }),
 
   forgotPassword: (email: string) =>

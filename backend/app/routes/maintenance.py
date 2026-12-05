@@ -2,7 +2,6 @@ import hashlib
 import hmac
 import json
 from datetime import datetime, timezone
-from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi.concurrency import run_in_threadpool
@@ -13,7 +12,8 @@ from ..audit import record
 from ..database import get_db
 from ..deps import get_current_user, require_roles
 from ..modbus_registers import MEASUREMENT_FIELDS
-from ..schemas import AuditLogList, DeviceCreate, EnergyTariffOut, EnergyTariffUpdate, RestoreResult
+from ..polling_config import read_interval_from_environment
+from ..schemas import AuditLogList, DeviceCreate, EnergyTariffOut, EnergyTariffUpdate, RestoreResult, SystemSettingsUpdate
 from .devices import check_ip
 
 router = APIRouter(prefix="/maintenance", tags=["Maintenance"])
@@ -39,11 +39,6 @@ class SystemSettingsOut(BaseModel):
     timezone: str
     language: str
     updated_at: datetime
-
-
-class SystemSettingsUpdate(BaseModel):
-    timezone: Literal["Asia/Jakarta", "Asia/Makassar", "Asia/Jayapura", "UTC"]
-    language: Literal["id", "en"]
 
 
 @router.get("/audit-logs", response_model=AuditLogList)
@@ -106,17 +101,26 @@ def update_energy_tariff(
     return row
 
 
-@router.get("/settings", response_model=SystemSettingsOut)
+@router.get("/settings")
 def get_system_settings(user=Depends(get_current_user), conn=Depends(get_db)):
     with conn.cursor() as cur:
-        cur.execute("SELECT timezone, language, updated_at FROM system_settings WHERE id = 1")
+        cur.execute(
+            """
+            SELECT timezone, language,
+                   COALESCE(poll_interval_seconds, %s) AS poll_interval_seconds,
+                   updated_at
+            FROM system_settings
+            WHERE id = 1
+            """,
+            (read_interval_from_environment(),),
+        )
         row = cur.fetchone()
     if row is None:
         raise HTTPException(status_code=503, detail="Pengaturan sistem belum tersedia. Jalankan migration terbaru.")
     return row
 
 
-@router.put("/settings", response_model=SystemSettingsOut)
+@router.put("/settings")
 def update_system_settings(
     body: SystemSettingsUpdate,
     request: Request,
@@ -125,9 +129,13 @@ def update_system_settings(
 ):
     with conn.cursor() as cur:
         cur.execute(
-            "UPDATE system_settings SET timezone = %s, language = %s, updated_at = now() "
-            "WHERE id = 1 RETURNING timezone, language, updated_at",
-            (body.timezone, body.language),
+            """
+            UPDATE system_settings
+            SET timezone = %s, language = %s, poll_interval_seconds = %s, updated_at = now()
+            WHERE id = 1
+            RETURNING timezone, language, poll_interval_seconds, updated_at
+            """,
+            (body.timezone, body.language, body.poll_interval_seconds),
         )
         row = cur.fetchone()
     if row is None:
@@ -181,8 +189,8 @@ def _apply_restore(conn, admin: dict, payload, request) -> dict:
                     field: base_address + index * 2
                     for index, field in enumerate(MEASUREMENT_FIELDS)
                 }
-            # Nilai kosong untuk field berikut = pakai bawaan (Virtual ID 1, register 0, port 502, aktif).
-            # Device sampel lama bisa punya Virtual ID/register kosong di database.
+
+
             nullable_defaults = ("port", "virtual_id", "register_address", "register_map",
                                  "register_config", "enabled")
             dev = DeviceCreate(**{

@@ -3,12 +3,13 @@ import { useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useAuth, useUser } from '../../auth/auth-context'
 import { ROLE_LABEL } from '../../lib/features'
+import { useTranslation } from '../../lib/i18n'
 import { useDismiss } from '../../lib/useDismiss'
 import { useNotifications } from '../../notifications/notification-context'
 import { Avatar } from '../ui/avatar'
 import { NotificationBell } from './NotificationBell'
 
-/** Header Dashboard: logo SEMFS, notifikasi, dan menu akun (Edit Profil / Keluar). */
+
 export function MainHeader() {
   const user = useUser()
   const { enabled } = useNotifications()
@@ -44,6 +45,7 @@ export function MainHeader() {
 function UserMenu() {
   const user = useUser()
   const { logout } = useAuth()
+  const { t } = useTranslation()
   const [open, setOpen] = useState(false)
   const ref = useRef<HTMLDivElement>(null)
   useDismiss(ref, open, setOpen)
@@ -52,7 +54,7 @@ function UserMenu() {
     <div className="relative" ref={ref}>
       <button
         type="button"
-        aria-label="Menu akun"
+        aria-label={t('Menu akun')}
         aria-haspopup="menu"
         aria-expanded={open}
         onClick={() => setOpen(!open)}
@@ -68,7 +70,7 @@ function UserMenu() {
         >
           <div className="border-b border-gray-100 px-4 py-3">
             <p className="text-sm font-medium text-gray-900">{user.username}</p>
-            <p className="text-xs text-gray-500">Role: {ROLE_LABEL[user.role]}</p>
+            <p className="text-xs text-gray-500">{t('Role:')} {ROLE_LABEL[user.role]}</p>
           </div>
           <Link
             to="/profil"
@@ -77,7 +79,7 @@ function UserMenu() {
             className="flex items-center gap-2.5 px-4 py-2.5 text-sm text-gray-700 hover:bg-gray-50"
           >
             <UserCog className="size-4" aria-hidden />
-            Edit Profil
+            {t('Edit Profil')}
           </Link>
           <button
             type="button"
@@ -86,7 +88,7 @@ function UserMenu() {
             className="flex w-full items-center gap-2.5 px-4 py-2.5 text-left text-sm text-rose-600 hover:bg-rose-50"
           >
             <LogOut className="size-4" aria-hidden />
-            Keluar
+            {t('Keluar')}
           </button>
         </div>
       )}

@@ -1,12 +1,3 @@
-"""
-email_service.py
-----------------
-Kirim email reset password lewat SMTP.
-
-Kalau SMTP_HOST di .env kosong (mode development), email TIDAK dikirim; tautan
-reset dicetak di terminal tempat uvicorn berjalan, tinggal disalin ke browser.
-"""
-
 import logging
 import smtplib
 from email.message import EmailMessage
@@ -91,7 +82,6 @@ def send_verification_email(to_email: str, username: str, code: str) -> None:
 
 
 def send_support_email(name: str, from_email: str, message: str) -> None:
-    """Teruskan pesan 'Hubungi Support' ke tim support. Balasan langsung ke pengirim (Reply-To)."""
     to = SUPPORT_EMAIL or SMTP_FROM
     if not SMTP_HOST:
         log.warning("[MODE DEV - SMTP belum diatur] Pesan support dari %s <%s>: %s", name, from_email, message)
@@ -112,3 +102,33 @@ def send_support_email(name: str, from_email: str, message: str) -> None:
             smtp.send_message(msg)
     except Exception:
         log.exception("Gagal meneruskan pesan support dari %s", from_email)
+
+
+def send_support_resolved_email(name: str, to_email: str) -> None:
+    if not SMTP_HOST:
+        log.warning(
+            "[MODE DEV - SMTP belum diatur] Konfirmasi penyelesaian support untuk %s <%s>",
+            name,
+            to_email,
+        )
+        return
+
+    msg = EmailMessage()
+    msg["Subject"] = "Permintaan support Anda telah selesai - SEMF"
+    msg["From"] = SMTP_FROM
+    msg["To"] = to_email
+    msg.set_content(
+        f"Halo {name},\n\n"
+        "Permintaan support Anda telah ditandai selesai oleh tim SEMF.\n\n"
+        "Jika Anda masih memerlukan bantuan, silakan kirim permintaan support baru melalui aplikasi SEMF.\n"
+    )
+    try:
+        with smtplib.SMTP(SMTP_HOST, SMTP_PORT, timeout=15) as smtp:
+            if SMTP_STARTTLS:
+                smtp.starttls()
+            if SMTP_USER:
+                smtp.login(SMTP_USER, SMTP_PASSWORD)
+            smtp.send_message(msg)
+        log.info("Konfirmasi penyelesaian support terkirim ke %s", to_email)
+    except Exception:
+        log.exception("Gagal mengirim konfirmasi penyelesaian support ke %s", to_email)

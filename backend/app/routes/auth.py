@@ -1,21 +1,3 @@
-"""
-routes/auth.py
---------------
-Endpoint autentikasi:
-  POST   /auth/register          daftar akun baru (role otomatis 'viewer', kirim OTP email)
-  POST   /auth/verify-email      verifikasi email dengan kode OTP 6 digit
-  POST   /auth/resend-verification  kirim ulang kode OTP verifikasi email
-  POST   /auth/login             login pakai username/email + password -> token JWT
-  POST   /auth/logout            logout
-  GET    /auth/me                lihat profil sendiri
-  PUT    /auth/me                edit profil (username, email, password)
-  POST   /auth/forgot-password   minta tautan reset password lewat email
-  POST   /auth/reset-password    buat password baru memakai tautan dari email
-  PUT    /auth/me/avatar         ganti foto profil (kirim file gambar mentah)
-  GET    /auth/me/avatar         ambil foto profil sendiri
-  DELETE /auth/me/avatar         hapus foto profil
-"""
-
 import hashlib
 import hmac
 import secrets
@@ -70,8 +52,6 @@ def _conflict(field: str) -> HTTPException:
 
 
 def _hash_token(token: str) -> str:
-
-
     return hashlib.sha256(token.encode("utf-8")).hexdigest()
 
 
@@ -248,7 +228,6 @@ def login(body: LoginRequest, request: Request, conn=Depends(get_db)):
         row = cur.fetchone()
 
 
-
     password_ok = verify_password(body.password, row["password_hash"] if row else DUMMY_HASH)
     if row is None or not password_ok:
         raise HTTPException(
@@ -275,12 +254,9 @@ def login(body: LoginRequest, request: Request, conn=Depends(get_db)):
 
 @router.post("/logout", response_model=MessageResponse)
 def logout(request: Request, user=Depends(get_current_user), conn=Depends(get_db)):
-
-
     record(conn, "logout", user=user, request=request)
     conn.commit()
     return {"message": "Logout berhasil. Hapus token di sisi client."}
-
 
 
 @router.get("/me", response_model=UserOut)
@@ -337,7 +313,6 @@ def update_me(body: UpdateProfileRequest, request: Request, user=Depends(get_cur
     return updated
 
 
-
 @router.post("/forgot-password", response_model=MessageResponse)
 def forgot_password(body: ForgotPasswordRequest, background: BackgroundTasks, request: Request, conn=Depends(get_db)):
     email = body.email.lower()
@@ -385,8 +360,6 @@ def forgot_password(body: ForgotPasswordRequest, background: BackgroundTasks, re
 
 @router.post("/reset-password", response_model=MessageResponse)
 def reset_password(body: ResetPasswordRequest, request: Request, conn=Depends(get_db)):
-
-
     with conn.cursor() as cur:
         cur.execute(
             """
@@ -408,10 +381,7 @@ def reset_password(body: ResetPasswordRequest, request: Request, conn=Depends(ge
     return {"message": "Password berhasil diganti. Silakan login dengan password baru."}
 
 
-
 def sniff_image(data: bytes) -> str | None:
-    """Tentukan jenis gambar dari isi file (bukan dari nama/header kiriman client).
-    SVG sengaja tidak diizinkan karena bisa berisi script."""
     if data.startswith(b"\x89PNG\r\n\x1a\n"):
         return "image/png"
     if data.startswith(b"\xff\xd8\xff"):

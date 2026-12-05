@@ -1,9 +1,3 @@
-"""..
-schemas.py
-----------
-Bentuk data yang masuk dan keluar dari API (divalidasi otomatis oleh Pydantic).
-"""
-
 from datetime import datetime
 from decimal import Decimal
 from typing import Literal, Optional
@@ -33,7 +27,6 @@ def check_modbus_unit_id(value: Optional[int]) -> Optional[int]:
 
 
 def check_bcrypt_limit(value: Optional[str]) -> Optional[str]:
-
     if value is not None and len(value.encode("utf-8")) > 72:
         raise ValueError("Password maksimal 72 byte")
     return value
@@ -102,6 +95,22 @@ class SupportRequestIn(BaseModel):
     name: str = Field(..., min_length=2, max_length=100)
     email: str = Field(..., max_length=100, pattern=EMAIL_PATTERN)
     message: str = Field(..., min_length=10, max_length=2000)
+
+    @field_validator("name")
+    @classmethod
+    def _trim_name(cls, value: str) -> str:
+        value = value.strip()
+        if len(value) < 2:
+            raise ValueError("Nama minimal 2 karakter")
+        return value
+
+    @field_validator("message")
+    @classmethod
+    def _trim_message(cls, value: str) -> str:
+        value = value.strip()
+        if len(value) < 10:
+            raise ValueError("Pesan minimal 10 karakter")
+        return value
 
 
 class SupportStatusUpdate(BaseModel):
@@ -191,8 +200,6 @@ class DeviceCreate(DeviceBase):
 
 
 class DeviceUpdate(BaseModel):
-    """Semua field opsional; yang tidak dikirim tidak berubah. power_limit_w=null berarti hapus batas."""
-
     device_name: Optional[str] = Field(None, max_length=100)
     ip_address: Optional[str] = Field(None, min_length=1, max_length=45)
     port: Optional[int] = Field(None, ge=1, le=65535)

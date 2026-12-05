@@ -1,6 +1,3 @@
--- Three-phase Modbus meter measurements. Safe for existing TimescaleDB hypertables.
--- All values remain NULL for historical rows and meters not yet read with the
--- 20-field float32 register map.
 ALTER TABLE energy_readings ADD COLUMN IF NOT EXISTS v_r_v DOUBLE PRECISION;
 ALTER TABLE energy_readings ADD COLUMN IF NOT EXISTS v_s_v DOUBLE PRECISION;
 ALTER TABLE energy_readings ADD COLUMN IF NOT EXISTS v_t_v DOUBLE PRECISION;

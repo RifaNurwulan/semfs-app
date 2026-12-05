@@ -1,9 +1,3 @@
-"""
-config.py
----------
-Baca konfigurasi dari file .env (di folder backend/).
-"""
-
 import os
 
 from dotenv import load_dotenv
@@ -21,7 +15,6 @@ JWT_ALGORITHM = "HS256"
 JWT_EXPIRE_MINUTES = int(os.getenv("JWT_EXPIRE_MINUTES", "60"))
 
 
-
 DEVICE_STALE_SECONDS = max(int(os.getenv("DEVICE_STALE_SECONDS", "60")), 5)
 
 
@@ -30,7 +23,6 @@ CORS_ORIGINS = [
     for o in os.getenv("CORS_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173").split(",")
     if o.strip()
 ]
-
 
 
 FRONTEND_URL = os.getenv("FRONTEND_URL", "http://localhost:5173").rstrip("/")

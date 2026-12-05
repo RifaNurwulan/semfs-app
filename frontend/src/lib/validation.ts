@@ -1,4 +1,4 @@
-// Aturan yang sama dengan backend (app/schemas.py) supaya error tertangkap sebelum kirim.
+
 export const USERNAME_RE = /^[A-Za-z0-9_.-]{3,50}$/
 export const EMAIL_RE = /^[^@\s]+@[^@\s]+\.[^@\s]+$/
 

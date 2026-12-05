@@ -113,9 +113,10 @@ psql -U postgres -d semfs_db -f backend/database/migrations/014_operational_poll
 psql -U postgres -d semfs_db -f backend/database/migrations/015_email_verification.sql
 psql -U postgres -d semfs_db -f backend/database/migrations/016_user_employment_details.sql
 psql -U postgres -d semfs_db -f backend/database/migrations/017_normalize_employment_status.sql
+psql -U postgres -d semfs_db -f backend/database/migrations/018_employment_status_default.sql
 ```
 
-Jalankan juga migration `006`-`017` berurutan; `009` menambahkan kolom pengukuran tiga fasa, `010` menambahkan peta alamat lama, `011` menyimpan konfigurasi parameter serta hasil pembacaan per meter, `012` menambahkan kolom frekuensi yang dipakai reader, `013` menambahkan tarif listrik per kWh untuk estimasi biaya, `014` menambahkan polling operasional, `015` menambahkan verifikasi email OTP, `016` menambahkan kolom status kepegawaian serta departemen pada `users`, dan `017` menormalisasi nilai status kepegawaian lama. Migration `004`-`017` aman dijalankan berulang.
+Jalankan juga migration `006`-`018` berurutan; `009` menambahkan kolom pengukuran tiga fasa, `010` menambahkan peta alamat lama, `011` menyimpan konfigurasi parameter serta hasil pembacaan per meter, `012` menambahkan kolom frekuensi yang dipakai reader, `013` menambahkan tarif listrik per kWh untuk estimasi biaya, `014` menambahkan polling operasional, `015` menambahkan verifikasi email OTP, `016` menambahkan kolom status kepegawaian serta departemen pada `users`, `017` menormalisasi nilai status kepegawaian lama, dan `018` menetapkan nilai default status kepegawaian. Migration `004`-`018` aman dijalankan berulang.
 
 Verifikasi:
 ```powershell
@@ -175,6 +176,13 @@ Default simulator membuat tiga meter pada `0.0.0.0:502`: Virtual ID `1`, `2`, da
 
 Edit device untuk mengubah, menambah, atau menghapus parameter. Untuk tiap parameter isi nama, satuan, Holding/Input Register, format data (`int16`, `uint16`, `int32`, `uint32`, `float32`, atau `float64`), dan alamat awal. Panjang otomatis mengikuti format (1, 2, atau 4 register); alamat PDU berbasis nol dan rentang parameter tidak boleh bertumpang tindih pada jenis register yang sama. Nilai awal tabel tetap cocok dengan simulator: 20 parameter float32 big-endian pada Holding Register, mulai dari alamat `0` sampai `38`. Simulator mengubah bacaan setiap dua detik dengan pola beban yang halus dan nilai fasa yang saling konsisten, bukan nilai tetap atau lonjakan acak independen. Total energi berjalan sejak simulator dijalankan dan akan mulai lagi dari nol jika proses simulator dimulai ulang.
 
+Untuk simulator pymodbus ringan yang hanya listen di komputer lokal (satu unit ID, nilai contoh tetap), jalankan dari folder `backend`:
+```powershell
+python dev/tools/modbus_simulator.py --port 1502 --unit-id 1
+```
+Tambahkan device di Maintenance dengan IP `localhost`, port `1502`, unit ID `1`. Reader memakai polling async terpisah per device; interval pembacaan diatur oleh Admin pada Pengaturan Sistem (jika belum disimpan, gunakan `READ_INTERVAL` pada `.env`) dan interval pemuatan konfigurasi melalui `CONFIG_REFRESH`.
+Tiap parameter juga dapat mengatur byte order, word order, dan faktor skala sesuai manual power meter. Interval polling dapat diubah admin pada halaman Pengaturan Sistem (1-3600 detik); jika belum disimpan, reader memakai nilai `READ_INTERVAL` dari `.env`.
+
 | Offset | Tag | Satuan |
 |---:|---|---|
 | 0, 2, 4 | V_R (V_L1), V_S (V_L2), V_T (V_L3) | V |
@@ -199,14 +207,22 @@ uvicorn app.main:app --reload
 
 Dokumentasi API otomatis: http://127.0.0.1:8000/docs
 
+Halaman Monitoring menyediakan stream WebSocket dan riwayat; Forecasting menyediakan parameter yang sama dengan Ekspor (energi, tegangan, arus, daya, frekuensi, power factor, temperatur, dan efisiensi), membandingkan Moving Average dan AR(1), serta menyimpan model, metrik MAE/RMSE/MAPE, dan hasil per jam. Seluruh titik aktual yang tersedia digunakan; satu titik pun dapat menghasilkan baseline forecast, sedangkan metrik evaluasi muncul jika tersedia setidaknya dua titik. Grafik Forecasting menampilkan diagram batang historis dan forecast per hari dalam seminggu serta distribusi forecast pada periode Off-Peak, Normal, dan Peak. Seri energi simulasi deterministik 21 hari hanya dipakai untuk training energi jika belum ada data energi aktual dan diberi label simulasi, bukan pembacaan meter produksi. Parameter selain energi memerlukan bacaan aktual dan tidak memakai sample sintetis. Prototipe pembanding bisa dijalankan dengan `python ml/prototype.py` dari folder `backend`. Deteksi anomali IQR dapat dijalankan dari Monitoring oleh Admin/Operator untuk rentang 1 jam hingga 30 hari, menggunakan rata-rata daya per bucket 15 menit. Pengaturan sistem menyimpan zona waktu, bahasa, dan interval polling (Admin); tarif dan batas daya per device tetap dikelola di Maintenance. Halaman Ekspor menyediakan CSV dan JSON yang di-stream dengan batas 10.000 baris. Nama file dibuat otomatis sebagai `laporan-energi-YYYYMMDD-YYYYMMDD.csv` atau `.json` berdasarkan rentang yang dipilih.
+
+Jalankan unit test backend dari folder `backend`:
+```powershell
+pip install -r requirements-dev.txt
+python -m pytest -q tests
+```
+
 | Akun demo | Password | Role |
 |---|---|---|
 | `admin_rifa` | `Admin123!` | admin |
 | `operator_demo` | `Operator123!` | operator |
 | `viewer_demo` | `Viewer123!` | viewer |
 
-**Reset password & Hubungi Support** mengirim email lewat SMTP. Kalau `SMTP_HOST` di `.env` kosong (mode dev),
-tautan reset dan pesan support dicetak di terminal tempat `uvicorn` berjalan. Variabel `.env` lengkap ada di `backend/.env.example`.
+**Verifikasi email saat registrasi, Reset password & Hubungi Support** mengirim email lewat SMTP. Kalau `SMTP_HOST` di `.env` kosong (mode dev),
+kode OTP verifikasi email, tautan reset, dan pesan support dicetak di terminal tempat `uvicorn` berjalan. Akun baru harus memasukkan OTP sebelum bisa login; akun yang dibuat admin dan akun lama dianggap sudah terverifikasi. Variabel `.env` lengkap ada di `backend/.env.example`.
 
 **Hak akses per role** (sesuai SRS): Monitoring dan Forecasting untuk semua role; Export Laporan untuk semua role;
 Pengaturan Sistem, Maintenance, dan Kelola Pengguna khusus admin; Notifikasi untuk admin dan operator.
@@ -219,10 +235,24 @@ Buka terminal baru:
 cd frontend
 nvm use 22   # kalau pakai NVM, pastikan versi Node yang aktif benar
 npm install
-npm run dev
+npm run dev -- --host 127.0.0.1
 ```
 
-Buka `http://localhost:5173` di browser.
+Buka `http://127.0.0.1:5173` di browser. Secara default frontend memanggil API pada `http://127.0.0.1:8000` (lihat `frontend/.env.example`). Jika port 8000 dipakai server API lama, jalankan backend terbaru pada port 8001 lalu samakan URL API frontend:
+
+```powershell
+uvicorn app.main:app --reload --host 127.0.0.1 --port 8001
+```
+
+Jalankan ini dari folder frontend di terminal terpisah:
+
+```powershell
+$env:VITE_API_URL = "http://127.0.0.1:8001"
+npm run dev -- --host 127.0.0.1
+```
+
+Variabel `VITE_API_URL` harus diatur sebelum Vite dijalankan; restart Vite setelah mengubahnya.
+Jika API merespons `/health` tetapi interval tidak muncul saat disimpan atau Forecasting gagal, proses API lama mungkin masih aktif. Hentikan proses lama di terminalnya, lalu jalankan ulang API dari folder `backend` dengan `--reload` pada port yang sama dengan `VITE_API_URL`. `/health` hanya memeriksa database; kontrak API terbaru dapat dicek di `/docs` atau `/openapi.json` (payload pengaturan harus memuat `poll_interval_seconds`).
 
 ---
 
@@ -236,6 +266,8 @@ Buka `http://localhost:5173` di browser.
 | `password authentication failed` saat `psql -U postgres` | Password salah ketik, atau reset lewat `pg_hba.conf` (ubah method jadi `trust` sementara, reset password, kembalikan ke `scram-sha-256`) |
 | `ImportError` di `pymodbus` | Gunakan versi yang sudah di-pin di `requirements.txt` (`pymodbus==3.7.4`), jangan install versi pymodbus terbaru secara manual karena API-nya sering berubah |
 | Node version lama padahal sudah install baru | Jalankan `nvm use <versi>` tiap buka terminal baru |
+| Ekspor menampilkan “Tidak dapat terhubung ke server” | Pastikan `http://127.0.0.1:8000/health` menampilkan status `ok`, jalankan API dari folder `backend` dengan `uvicorn app.main:app --reload --host 127.0.0.1 --port 8000`, lalu restart Vite. Jika port 8000 sedang dipakai, hentikan server lama terlebih dahulu atau samakan `VITE_API_URL` dengan port API yang aktif. Versi API lama mungkin belum memiliki endpoint `/exports/energy.json`. |
+| Forecasting menampilkan “Tidak dapat terhubung ke server” atau interval polling tidak tersimpan | `/health` dapat tetap OK pada proses API lama. Restart API dari folder `backend` dengan `--reload`, pastikan port-nya sama dengan `VITE_API_URL`, lalu muat ulang aplikasi. API terbaru mengembalikan `poll_interval_seconds` pada endpoint `/settings`; interval mengatur jarak pembacaan meter oleh `modbus_reader.py`. |
 
 ---
 

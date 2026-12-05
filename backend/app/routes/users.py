@@ -1,11 +1,3 @@
-"""
-routes/users.py
----------------
-Kelola user -- khusus role admin (RBAC).
-  GET   /users              daftar semua user
-  PATCH /users/{id}/role    ubah role user
-"""
-
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 
 from ..audit import record
@@ -28,7 +20,6 @@ def list_users(admin=Depends(require_roles("admin")), conn=Depends(get_db)):
 
 @router.post("", response_model=UserOut, status_code=status.HTTP_201_CREATED)
 def create_user(body: CreateUserRequest, request: Request, admin=Depends(require_roles("admin")), conn=Depends(get_db)):
-    """Admin membuat akun baru sekaligus menentukan role-nya (diagram use case: Admin -> Register Akun)."""
     email = body.email.lower()
     with conn.cursor() as cur:
         cur.execute("SELECT username, email FROM users WHERE username = %s OR email = %s", (body.username, email))
@@ -43,7 +34,14 @@ def create_user(body: CreateUserRequest, request: Request, admin=Depends(require
                 VALUES (%s, %s, %s, %s, %s, %s, now())
                 RETURNING {USER_COLUMNS}
                 """,
-                (body.username, email, hash_password(body.password), body.role, body.employment_status, body.department),
+                (
+                    body.username,
+                    email,
+                    hash_password(body.password),
+                    body.role,
+                    body.employment_status,
+                    body.department,
+                ),
             )
         except errors.UniqueViolation:
             conn.rollback()

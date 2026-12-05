@@ -1,8 +1,3 @@
--- ============================================================
--- SEMF - Normalisasi status kepegawaian lama agar sesuai API.
--- Aman dijalankan berulang. Jalankan setelah migration 016.
--- ============================================================
-
 ALTER TABLE users
     DROP CONSTRAINT IF EXISTS users_employment_status_check;
 
@@ -17,8 +12,7 @@ SET employment_status = CASE lower(btrim(employment_status))
     WHEN 'lainnya' THEN 'lainnya'
     ELSE 'lainnya'
 END
-WHERE employment_status IS NOT NULL
-  AND employment_status NOT IN ('tetap', 'kontrak', 'magang', 'lainnya');
+WHERE employment_status IS NOT NULL;
 
 ALTER TABLE users
     ADD CONSTRAINT users_employment_status_check

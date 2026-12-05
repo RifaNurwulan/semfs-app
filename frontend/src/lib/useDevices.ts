@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { getToken } from '../auth/tokenStorage'
 import { api, type Device } from './api'
 
-/** Daftar device dari API, disegarkan berkala (default tiap 30 detik, sesuai rancangan Maintenance). */
+
 export function useDevices(intervalMs = 30_000) {
   const [devices, setDevices] = useState<Device[] | null>(null)
   const [error, setError] = useState<string | null>(null)

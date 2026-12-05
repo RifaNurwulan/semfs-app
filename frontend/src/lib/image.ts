@@ -2,10 +2,10 @@ const ACCEPTED = ['image/png', 'image/jpeg', 'image/webp']
 export const AVATAR_ACCEPT = ACCEPTED.join(',')
 const MAX_SOURCE_BYTES = 8 * 1024 * 1024
 
-/**
- * Potong foto jadi persegi (bagian tengah) lalu perkecil ke size x size dan simpan sebagai JPEG.
- * Hasilnya kecil (puluhan KB) dan data lokasi/EXIF di foto asli otomatis hilang.
- */
+
+
+
+
 export async function squareAvatarBlob(file: File, size = 256): Promise<Blob> {
   if (!ACCEPTED.includes(file.type)) throw new Error('Format foto harus PNG, JPG, atau WebP')
   if (file.size > MAX_SOURCE_BYTES) throw new Error('Ukuran foto terlalu besar (maksimal 8 MB)')
@@ -26,7 +26,7 @@ export async function squareAvatarBlob(file: File, size = 256): Promise<Blob> {
     bitmap.close()
     throw new Error('Browser tidak mendukung pemrosesan gambar')
   }
-  ctx.fillStyle = '#ffffff' // latar putih untuk PNG transparan
+  ctx.fillStyle = '#ffffff'
   ctx.fillRect(0, 0, size, size)
   ctx.drawImage(bitmap, (bitmap.width - side) / 2, (bitmap.height - side) / 2, side, side, 0, 0, size, size)
   bitmap.close()

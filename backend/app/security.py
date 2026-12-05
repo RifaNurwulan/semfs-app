@@ -1,9 +1,3 @@
-"""
-security.py
------------
-Hash password (bcrypt) dan buat/baca token JWT.
-"""
-
 from datetime import datetime, timedelta, timezone
 
 import bcrypt
@@ -20,11 +14,10 @@ def verify_password(plain: str, hashed: str) -> bool:
     try:
         return bcrypt.checkpw(plain.encode("utf-8"), hashed.encode("utf-8"))
     except ValueError:
-        # Hash tidak valid (misalnya 'placeholder_hash_ganti_nanti' dari data dummy)
+
         return False
 
 
-# Dipakai supaya waktu respon login tetap mirip walau username tidak ditemukan
 DUMMY_HASH = hash_password("dummy-password")
 
 
@@ -40,5 +33,4 @@ def create_access_token(user_id: int, role: str) -> str:
 
 
 def decode_access_token(token: str) -> dict:
-    """Raise jwt.ExpiredSignatureError / jwt.InvalidTokenError kalau token bermasalah."""
     return jwt.decode(token, JWT_SECRET, algorithms=[JWT_ALGORITHM])

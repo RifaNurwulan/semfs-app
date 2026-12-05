@@ -1,5 +1,3 @@
-"""Endpoint ringkasan untuk halaman Monitoring Energy."""
-
 from datetime import datetime, timedelta, timezone
 from typing import Literal
 
@@ -7,6 +5,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 
 from ..database import get_db
 from ..deps import get_current_user
+from ..device_status import apply_effective_status
 from ..schemas import MonitoringSummary
 from ..modbus_registers import MEASUREMENT_DB_COLUMNS, MEASUREMENT_FIELDS
 
@@ -55,7 +54,6 @@ def monitoring_summary(
     user=Depends(get_current_user),
     conn=Depends(get_db),
 ):
-    """Ambil tren daya teragregasi, pemakaian energi, dan bacaan terbaru device."""
     if period == "custom":
         if start_time is None or end_time is None:
             raise HTTPException(status_code=422, detail="Waktu awal dan waktu akhir wajib diisi")
@@ -67,6 +65,9 @@ def monitoring_summary(
         start = end = None
         time_filter = "time >= now() - %s::interval"
         time_params = (duration,)
+
+    use_hourly_cagg = period in {"24h", "7d"} and metric_key in {"daya", "arus", "tegangan", "energy"} and device_id is None
+    use_daily_cagg = period in {"24h", "7d"} and device_id is None
 
     latest_fields = ", ".join(f"latest.{field}" for field in MEASUREMENT_FIELDS)
     measurement_fields = ", ".join(
@@ -109,34 +110,66 @@ def monitoring_summary(
             raise HTTPException(status_code=503, detail="Pengaturan tarif belum tersedia. Jalankan migration terbaru.")
         price_per_kwh = float(tariff_row["price_per_kwh"])
 
-        cur.execute(
-            f"""
-            SELECT time_bucket(%s::interval, time) AS time,
-                   AVG(daya) AS avg_power_w,
-                   AVG(arus) AS avg_current_a,
-                   AVG(tegangan) AS avg_voltage_v,
-                   MAX(daya) AS peak_power_w,
-                   AVG(power_factor) AS avg_power_factor,
-                   AVG({metric_expression}) AS avg_metric_value,
-                   MAX({metric_expression}) AS peak_metric_value,
-                   COUNT(*) AS sample_count
-            FROM energy_readings
-            WHERE {time_filter}
-              AND (%s::text IS NULL OR device_id = %s)
-            GROUP BY time_bucket(%s::interval, time)
-            ORDER BY time
-            """,
-            (
-                bucket,
-                *metric_params,
-                *metric_params,
-                *time_params,
-                device_id,
-                device_id,
-                bucket,
-            ),
-        )
-        points = cur.fetchall()
+        points = None
+        if use_hourly_cagg:
+            cagg_metric = {
+                "daya": "avg_daya",
+                "arus": "avg_arus",
+                "tegangan": "avg_tegangan",
+                "energy": "total_energy",
+            }[metric_key]
+            try:
+                cur.execute(
+                    f"""
+                    SELECT time_bucket(%s::interval, bucket) AS time,
+                           AVG(avg_daya) AS avg_power_w,
+                           AVG(avg_arus) AS avg_current_a,
+                           AVG(avg_tegangan) AS avg_voltage_v,
+                           MAX(avg_daya) AS peak_power_w,
+                           NULL::double precision AS avg_power_factor,
+                           AVG({cagg_metric}) AS avg_metric_value,
+                           MAX({cagg_metric}) AS peak_metric_value,
+                           SUM(jumlah_data)::bigint AS sample_count
+                    FROM mv_energy_hourly
+                    WHERE bucket >= now() - %s::interval
+                    GROUP BY time_bucket(%s::interval, bucket)
+                    ORDER BY time
+                    """,
+                    (bucket, duration, bucket),
+                )
+                points = cur.fetchall()
+            except Exception:
+                conn.rollback()
+                points = None
+        if points is None:
+            cur.execute(
+                f"""
+                SELECT time_bucket(%s::interval, time) AS time,
+                       AVG(daya) AS avg_power_w,
+                       AVG(arus) AS avg_current_a,
+                       AVG(tegangan) AS avg_voltage_v,
+                       MAX(daya) AS peak_power_w,
+                       AVG(power_factor) AS avg_power_factor,
+                       AVG({metric_expression}) AS avg_metric_value,
+                       MAX({metric_expression}) AS peak_metric_value,
+                       COUNT(*) AS sample_count
+                FROM energy_readings
+                WHERE {time_filter}
+                  AND (%s::text IS NULL OR device_id = %s)
+                GROUP BY time_bucket(%s::interval, time)
+                ORDER BY time
+                """,
+                (
+                    bucket,
+                    *metric_params,
+                    *metric_params,
+                    *time_params,
+                    device_id,
+                    device_id,
+                    bucket,
+                ),
+            )
+            points = cur.fetchall()
 
         cur.execute(
             f"""
@@ -181,77 +214,133 @@ def monitoring_summary(
         )
         energy = cur.fetchone()["total_energy_kwh"]
 
-        cur.execute(
-            f"""
-            WITH per_meter_day AS (
+        daily_energy = device_daily_energy = device_consumption = None
+        if use_daily_cagg:
+            try:
+                cur.execute(
+                    """
+                    SELECT bucket AT TIME ZONE 'Asia/Jakarta' AS time,
+                           COALESCE(SUM(total_energy), 0) AS energy_kwh
+                    FROM mv_energy_daily
+                    WHERE bucket >= (date_trunc('day', now() AT TIME ZONE 'Asia/Jakarta') - INTERVAL '13 days')
+                                    AT TIME ZONE 'Asia/Jakarta'
+                      AND bucket < (date_trunc('day', now() AT TIME ZONE 'Asia/Jakarta') + INTERVAL '1 day')
+                                    AT TIME ZONE 'Asia/Jakarta'
+                    GROUP BY bucket
+                    ORDER BY bucket
+                    """
+                )
+                daily_energy = cur.fetchall()
+
+                cur.execute(
+                    """
+                    SELECT mv.device_id,
+                           pm.device_name,
+                           mv.bucket AT TIME ZONE 'Asia/Jakarta' AS time,
+                           COALESCE(mv.total_energy, 0) AS energy_kwh
+                    FROM mv_energy_daily mv
+                    LEFT JOIN power_meters pm ON pm.device_id = mv.device_id
+                    WHERE mv.bucket >= (date_trunc('day', now() AT TIME ZONE 'Asia/Jakarta') - INTERVAL '13 days')
+                                       AT TIME ZONE 'Asia/Jakarta'
+                      AND mv.bucket < (date_trunc('day', now() AT TIME ZONE 'Asia/Jakarta') + INTERVAL '1 day')
+                                       AT TIME ZONE 'Asia/Jakarta'
+                    ORDER BY mv.bucket, mv.device_id
+                    """
+                )
+                device_daily_energy = cur.fetchall()
+
+                cur.execute(
+                    """
+                    SELECT pm.device_id,
+                           pm.device_name,
+                           COALESCE(SUM(mv.total_energy), 0) AS consumption_kwh
+                    FROM power_meters pm
+                    LEFT JOIN mv_energy_daily mv
+                      ON mv.device_id = pm.device_id
+                     AND mv.bucket >= (date_trunc('day', now() AT TIME ZONE 'Asia/Jakarta') - INTERVAL '13 days')
+                                      AT TIME ZONE 'Asia/Jakarta'
+                     AND mv.bucket < (date_trunc('day', now() AT TIME ZONE 'Asia/Jakarta') + INTERVAL '1 day')
+                                      AT TIME ZONE 'Asia/Jakarta'
+                    GROUP BY pm.device_id, pm.device_name
+                    ORDER BY consumption_kwh DESC, pm.device_id
+                    """
+                )
+                device_consumption = cur.fetchall()
+            except Exception:
+                conn.rollback()
+                daily_energy = device_daily_energy = device_consumption = None
+        if daily_energy is None:
+            cur.execute(
+                f"""
+                WITH per_meter_day AS (
+                    SELECT device_id,
+                           date_trunc('day', time AT TIME ZONE 'Asia/Jakarta') AS local_day,
+                           (array_agg(energy ORDER BY time DESC))[1] AS last_energy,
+                           (array_agg(energy ORDER BY time ASC))[1] AS first_energy
+                    FROM energy_readings
+                    WHERE {history_time_filter}
+                      AND (%s::text IS NULL OR device_id = %s)
+                      AND energy IS NOT NULL
+                    GROUP BY device_id, date_trunc('day', time AT TIME ZONE 'Asia/Jakarta')
+                )
+                SELECT local_day AT TIME ZONE 'Asia/Jakarta' AS time,
+                       COALESCE(SUM(GREATEST(last_energy - first_energy, 0)), 0) AS energy_kwh
+                FROM per_meter_day
+                GROUP BY local_day
+                ORDER BY local_day
+                """,
+                (*history_time_params, device_id, device_id),
+            )
+            daily_energy = cur.fetchall()
+
+            cur.execute(
+                f"""
+                WITH per_meter_day AS (
+                    SELECT er.device_id,
+                           pm.device_name,
+                           date_trunc('day', er.time AT TIME ZONE 'Asia/Jakarta') AS local_day,
+                           (array_agg(er.energy ORDER BY er.time DESC))[1] AS last_energy,
+                           (array_agg(er.energy ORDER BY er.time ASC))[1] AS first_energy
+                    FROM energy_readings AS er
+                    LEFT JOIN power_meters AS pm ON pm.device_id = er.device_id
+                    WHERE {history_time_filter.replace('time', 'er.time')}
+                      AND (%s::text IS NULL OR er.device_id = %s)
+                      AND er.energy IS NOT NULL
+                    GROUP BY er.device_id, pm.device_name,
+                             date_trunc('day', er.time AT TIME ZONE 'Asia/Jakarta')
+                )
                 SELECT device_id,
-                       date_trunc('day', time AT TIME ZONE 'Asia/Jakarta') AS local_day,
-                       (array_agg(energy ORDER BY time DESC))[1] AS last_energy,
-                       (array_agg(energy ORDER BY time ASC))[1] AS first_energy
-                FROM energy_readings
-                WHERE {history_time_filter}
-                  AND (%s::text IS NULL OR device_id = %s)
-                  AND energy IS NOT NULL
-                GROUP BY device_id, date_trunc('day', time AT TIME ZONE 'Asia/Jakarta')
+                       device_name,
+                       local_day AT TIME ZONE 'Asia/Jakarta' AS time,
+                       GREATEST(last_energy - first_energy, 0) AS energy_kwh
+                FROM per_meter_day
+                ORDER BY local_day, device_id
+                """,
+                (*history_time_params, device_id, device_id),
             )
-            SELECT local_day AT TIME ZONE 'Asia/Jakarta' AS time,
-                   COALESCE(SUM(GREATEST(last_energy - first_energy, 0)), 0) AS energy_kwh
-            FROM per_meter_day
-            GROUP BY local_day
-            ORDER BY local_day
-            """,
-            (*history_time_params, device_id, device_id),
-        )
-        daily_energy = cur.fetchall()
+            device_daily_energy = cur.fetchall()
 
-        cur.execute(
-            f"""
-            WITH per_meter_day AS (
-                SELECT er.device_id,
+            cur.execute(
+                f"""
+                SELECT pm.device_id,
                        pm.device_name,
-                       date_trunc('day', er.time AT TIME ZONE 'Asia/Jakarta') AS local_day,
-                       (array_agg(er.energy ORDER BY er.time DESC))[1] AS last_energy,
-                       (array_agg(er.energy ORDER BY er.time ASC))[1] AS first_energy
-                FROM energy_readings AS er
-                LEFT JOIN power_meters AS pm ON pm.device_id = er.device_id
-                WHERE {history_time_filter.replace('time', 'er.time')}
-                  AND (%s::text IS NULL OR er.device_id = %s)
-                  AND er.energy IS NOT NULL
-                GROUP BY er.device_id, pm.device_name,
-                         date_trunc('day', er.time AT TIME ZONE 'Asia/Jakarta')
+                       COALESCE(GREATEST(
+                           (array_agg(er.energy ORDER BY er.time DESC))[1]
+                           - (array_agg(er.energy ORDER BY er.time ASC))[1],
+                           0
+                       ), 0) AS consumption_kwh
+                FROM power_meters AS pm
+                LEFT JOIN energy_readings AS er
+                  ON er.device_id = pm.device_id
+                 AND {meter_history_time_filter}
+                 AND er.energy IS NOT NULL
+                WHERE (%s::text IS NULL OR pm.device_id = %s)
+                GROUP BY pm.device_id, pm.device_name
+                ORDER BY consumption_kwh DESC, pm.device_id
+                """,
+                (*history_time_params, device_id, device_id),
             )
-            SELECT device_id,
-                   device_name,
-                   local_day AT TIME ZONE 'Asia/Jakarta' AS time,
-                   GREATEST(last_energy - first_energy, 0) AS energy_kwh
-            FROM per_meter_day
-            ORDER BY local_day, device_id
-            """,
-            (*history_time_params, device_id, device_id),
-        )
-        device_daily_energy = cur.fetchall()
-
-        cur.execute(
-            f"""
-            SELECT pm.device_id,
-                   pm.device_name,
-                   COALESCE(GREATEST(
-                       (array_agg(er.energy ORDER BY er.time DESC))[1]
-                       - (array_agg(er.energy ORDER BY er.time ASC))[1],
-                       0
-                   ), 0) AS consumption_kwh
-            FROM power_meters AS pm
-            LEFT JOIN energy_readings AS er
-              ON er.device_id = pm.device_id
-             AND {meter_history_time_filter}
-             AND er.energy IS NOT NULL
-            WHERE (%s::text IS NULL OR pm.device_id = %s)
-            GROUP BY pm.device_id, pm.device_name
-            ORDER BY consumption_kwh DESC, pm.device_id
-            """,
-            (*history_time_params, device_id, device_id),
-        )
-        device_consumption = cur.fetchall()
+            device_consumption = cur.fetchall()
 
         cur.execute(
             f"""
@@ -274,6 +363,8 @@ def monitoring_summary(
             (*((start, end) if period == "custom" else ()), device_id, device_id),
         )
         devices = cur.fetchall()
+        now = datetime.now(timezone.utc)
+        devices = [apply_effective_status(device, now) for device in devices]
 
     numeric_powers = [p["avg_power_w"] for p in points if p["avg_power_w"] is not None]
     return {
