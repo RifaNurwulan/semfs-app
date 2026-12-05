@@ -293,6 +293,58 @@ export interface ForecastResponse {
   summary?: ForecastSummary | null
 }
 
+export type ExportFormat = 'csv' | 'json' | 'pdf'
+
+export interface ExportParams {
+  start: string // contoh: 2026-12-01T00:00:00 (dianggap WIB)
+  end: string
+  deviceId?: string
+}
+
+export interface ExportHistoryItem {
+  id: number
+  format: ExportFormat
+  period_start: string | null
+  period_end: string | null
+  device_id: string | null
+  filename: string | null
+  row_count: number
+  status: 'success' | 'failed'
+  exported_at: string
+  performed_by: string | null
+}
+
+export interface ReportDevice {
+  device_id: string
+  device_name: string | null
+  location: string | null
+  sample_count: number
+  avg_power_w: number | null
+  peak_power_w: number | null
+  avg_voltage_v: number | null
+  avg_current_a: number | null
+  avg_power_factor: number | null
+  energy_kwh: number
+  cost: number
+}
+
+export interface ReportSummary {
+  period_start: string
+  period_end: string
+  device_id: string | null
+  price_per_kwh: number
+  total_energy_kwh: number
+  total_cost: number
+  total_samples: number
+  devices: ReportDevice[]
+  generated_at: string
+}
+
+function exportQuery(p: ExportParams, extra: Record<string, string> = {}) {
+  const q = new URLSearchParams({ start_time: p.start, end_time: p.end, ...extra })
+  if (p.deviceId) q.set('device_id', p.deviceId)
+  return q.toString()
+}
 
 export const API_URL = (import.meta.env.VITE_API_URL as string | undefined) ?? 'http://127.0.0.1:8000'
 
@@ -360,6 +412,17 @@ async function request<T>(
 }
 
 export const api = {
+    exportHistory: (token: string, limit = 20) =>
+    request<ExportHistoryItem[]>(`/export/history?limit=${limit}`, { token }),
+  reportSummary: (token: string, params: ExportParams) =>
+    request<ReportSummary>(`/export/report?${exportQuery(params)}`, { token }),
+  downloadExport: (token: string, format: ExportFormat, params: ExportParams) =>
+    request<Blob>(
+      format === 'pdf'
+        ? `/export/report.pdf?${exportQuery(params)}`
+        : `/export/data?${exportQuery(params, { format })}`,
+      { token, responseType: 'blob' },
+    ),
   login: (username: string, password: string) =>
     request<LoginResponse>('/auth/login', { method: 'POST', body: { username, password } }),
   logout: (token: string) => request<{ message: string }>('/auth/logout', { method: 'POST', token }),
