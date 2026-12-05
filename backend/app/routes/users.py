@@ -39,11 +39,11 @@ def create_user(body: CreateUserRequest, request: Request, admin=Depends(require
         try:
             cur.execute(
                 f"""
-                INSERT INTO users (username, email, password_hash, role, email_verified_at)
-                VALUES (%s, %s, %s, %s, now())
+                INSERT INTO users (username, email, password_hash, role, employment_status, department, email_verified_at)
+                VALUES (%s, %s, %s, %s, %s, %s, now())
                 RETURNING {USER_COLUMNS}
                 """,
-                (body.username, email, hash_password(body.password), body.role),
+                (body.username, email, hash_password(body.password), body.role, body.employment_status, body.department),
             )
         except errors.UniqueViolation:
             conn.rollback()

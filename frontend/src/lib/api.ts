@@ -6,6 +6,8 @@ export interface User {
   username: string
   email: string
   role: Role
+  employment_status: 'tetap' | 'kontrak' | 'magang' | 'lainnya' | null
+  department: string | null
   created_at: string
   has_avatar: boolean
   avatar_updated_at: string | null
@@ -372,7 +374,14 @@ export const api = {
   resendVerification: (email: string) =>
     request<{ message: string }>('/auth/resend-verification', { method: 'POST', body: { email } }),
   listUsers: (token: string) => request<User[]>('/users', { token }),
-  createUser: (token: string, payload: NewUserPayload & { role: Role }) =>
+  createUser: (
+    token: string,
+    payload: NewUserPayload & {
+      role: Role
+      employment_status: User['employment_status']
+      department: string | null
+    },
+  ) =>
     request<User>('/users', { method: 'POST', body: payload, token }),
   changeRole: (token: string, id: number, role: Role) =>
     request<User>(`/users/${id}/role`, { method: 'PATCH', body: { role }, token }),

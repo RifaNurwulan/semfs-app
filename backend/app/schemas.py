@@ -22,6 +22,7 @@ USERNAME_PATTERN = r"^[A-Za-z0-9_.-]+$"
 EMAIL_PATTERN = r"^[^@\s]+@[^@\s]+\.[^@\s]+$"
 
 Role = Literal["admin", "operator", "viewer"]
+EmploymentStatus = Literal["tetap", "kontrak", "magang", "lainnya"]
 Severity = Literal["info", "warning", "critical"]
 
 
@@ -90,9 +91,11 @@ class ResendVerificationRequest(BaseModel):
 
 
 class CreateUserRequest(RegisterRequest):
-    """Admin membuat akun sekaligus menentukan role-nya."""
+    """Admin membuat akun sekaligus menentukan role dan data kepegawaian."""
 
     role: Role = "viewer"
+    employment_status: Optional[EmploymentStatus] = "tetap"
+    department: Optional[str] = Field("-", max_length=100)
 
 
 class SupportRequestIn(BaseModel):
@@ -404,6 +407,8 @@ class UserOut(BaseModel):
     username: str
     email: str
     role: Role
+    employment_status: Optional[EmploymentStatus] = None
+    department: Optional[str] = None
     created_at: datetime
     has_avatar: bool = False
     avatar_updated_at: Optional[datetime] = None

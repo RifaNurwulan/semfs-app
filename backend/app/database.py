@@ -12,7 +12,7 @@ from .config import DATABASE_URL
 
 # Kolom user yang aman dikirim ke client (tanpa password_hash dan tanpa isi foto)
 USER_COLUMNS = (
-    "id, username, email, role, created_at, "
+    "id, username, email, role, employment_status, department, created_at, "
     "(avatar IS NOT NULL) AS has_avatar, avatar_updated_at"
 )
 

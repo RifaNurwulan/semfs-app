@@ -14,6 +14,12 @@ import { formatDate, formatRelative } from '../lib/utils'
 import { EMAIL_RE, passwordError, USERNAME_RE } from '../lib/validation'
 
 const ROLES: Role[] = ['admin', 'operator', 'viewer']
+const EMPLOYMENT_STATUSES = [
+  { value: 'tetap', label: 'Karyawan tetap' },
+  { value: 'kontrak', label: 'Karyawan kontrak' },
+  { value: 'magang', label: 'Magang' },
+  { value: 'lainnya', label: 'Lainnya' },
+] as const
 const selectClass =
   'h-10 rounded-lg border border-gray-200 bg-white px-3 text-sm text-gray-900 outline-none focus:border-emerald-500 focus:ring-4 focus:ring-emerald-500/15 disabled:bg-gray-50 disabled:text-gray-400'
 
@@ -93,6 +99,8 @@ function UsersCard({ users, setUsers }: { users: User[] | null; setUsers: (u: Us
                 <tr>
                   <th className="py-3 pr-4 font-medium">Pengguna</th>
                   <th className="py-3 pr-4 font-medium">Role</th>
+                  <th className="py-3 pr-4 font-medium">Status Kepegawaian</th>
+                  <th className="py-3 pr-4 font-medium">Departemen</th>
                   <th className="py-3 font-medium">Terdaftar</th>
                 </tr>
               </thead>
@@ -121,6 +129,10 @@ function UsersCard({ users, setUsers }: { users: User[] | null; setUsers: (u: Us
                         ))}
                       </select>
                     </td>
+                    <td className="py-3 pr-4 text-gray-600">
+                      {EMPLOYMENT_STATUSES.find((status) => status.value === u.employment_status)?.label ?? 'Belum diatur'}
+                    </td>
+                    <td className="py-3 pr-4 text-gray-600">{u.department || 'Belum diatur'}</td>
                     <td className="py-3 text-gray-600">{formatDate(u.created_at)}</td>
                   </tr>
                 ))}
@@ -138,6 +150,8 @@ function AddUserCard({ onCreated }: { onCreated: (u: User) => void }) {
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [role, setRole] = useState<Role>('viewer')
+  const [employmentStatus, setEmploymentStatus] = useState<User['employment_status']>('tetap')
+  const [department, setDepartment] = useState('')
   const [touched, setTouched] = useState(false)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -159,13 +173,22 @@ function AddUserCard({ onCreated }: { onCreated: (u: User) => void }) {
 
     setSaving(true)
     try {
-      const created = await api.createUser(token, { username, email: email.trim(), password, role })
+      const created = await api.createUser(token, {
+        username,
+        email: email.trim(),
+        password,
+        role,
+        employment_status: employmentStatus,
+        department: department.trim() || '-',
+      })
       onCreated(created)
       setSuccess(`Akun ${created.username} dibuat dengan role ${ROLE_LABEL[created.role]}.`)
       setUsername('')
       setEmail('')
       setPassword('')
       setRole('viewer')
+      setEmploymentStatus('tetap')
+      setDepartment('')
       setTouched(false)
     } catch (err) {
       setError(msg(err))
@@ -198,6 +221,24 @@ function AddUserCard({ onCreated }: { onCreated: (u: User) => void }) {
                 </option>
               ))}
             </select>
+          </Field>
+          <Field label="Status Kepegawaian" htmlFor="add-employment-status">
+            <select
+              id="add-employment-status"
+              className={`${selectClass} h-12 w-full`}
+              value={employmentStatus ?? ''}
+              onChange={(e) => setEmploymentStatus((e.target.value || null) as User['employment_status'])}
+            >
+              <option value="">Belum diatur</option>
+              {EMPLOYMENT_STATUSES.map((status) => (
+                <option key={status.value} value={status.value}>
+                  {status.label}
+                </option>
+              ))}
+            </select>
+          </Field>
+          <Field label="Departemen" htmlFor="add-department">
+            <Input id="add-department" maxLength={100} value={department} onChange={(e) => setDepartment(e.target.value)} placeholder="Contoh: Operasional" />
           </Field>
         </div>
         <div className="flex justify-end">
