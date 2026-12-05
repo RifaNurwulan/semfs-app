@@ -112,9 +112,10 @@ psql -U postgres -d semfs_db -f backend/database/migrations/013_energy_tariff.sq
 psql -U postgres -d semfs_db -f backend/database/migrations/014_operational_polling.sql
 psql -U postgres -d semfs_db -f backend/database/migrations/015_email_verification.sql
 psql -U postgres -d semfs_db -f backend/database/migrations/016_user_employment_details.sql
+psql -U postgres -d semfs_db -f backend/database/migrations/017_normalize_employment_status.sql
 ```
 
-Jalankan juga migration `006`-`016` berurutan; `009` menambahkan kolom pengukuran tiga fasa, `010` menambahkan peta alamat lama, `011` menyimpan konfigurasi parameter serta hasil pembacaan per meter, `012` menambahkan kolom frekuensi yang dipakai reader, `013` menambahkan tarif listrik per kWh untuk estimasi biaya, `014` menambahkan polling operasional, `015` menambahkan verifikasi email OTP, dan `016` menambahkan kolom status kepegawaian serta departemen pada `users`. Migration `004`-`016` aman dijalankan berulang.
+Jalankan juga migration `006`-`017` berurutan; `009` menambahkan kolom pengukuran tiga fasa, `010` menambahkan peta alamat lama, `011` menyimpan konfigurasi parameter serta hasil pembacaan per meter, `012` menambahkan kolom frekuensi yang dipakai reader, `013` menambahkan tarif listrik per kWh untuk estimasi biaya, `014` menambahkan polling operasional, `015` menambahkan verifikasi email OTP, `016` menambahkan kolom status kepegawaian serta departemen pada `users`, dan `017` menormalisasi nilai status kepegawaian lama. Migration `004`-`017` aman dijalankan berulang.
 
 Verifikasi:
 ```powershell
