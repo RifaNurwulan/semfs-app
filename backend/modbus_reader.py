@@ -11,6 +11,7 @@ from psycopg2.extras import Json, RealDictCursor
 from pymodbus.client import AsyncModbusTcpClient
 
 from app.polling_config import read_interval_from_environment
+from app.sample_data import sample_metric_value
 from app.modbus_registers import (
     DEFAULT_REGISTER_MAP,
     MEASUREMENT_DB_COLUMNS,
@@ -95,14 +96,22 @@ def _store_readings(cfg: dict, measurements: dict[str, float]) -> None:
     current = sum(currents) / 3 if all(value is not None for value in currents) else None
     voltage = sum(voltages) / 3 if all(value is not None for value in voltages) else None
     power = measurements["p_total_kw"] * 1000 if "p_total_kw" in measurements else None
+    captured_at = datetime.now(timezone.utc)
+    temperatur = measurements.get("temperatur")
+    efisiensi = measurements.get("efisiensi")
     columns = (
         "time", "device_id", "arus", "tegangan", "daya", "energy",
-        *MEASUREMENT_DB_COLUMNS, "register_values",
+        *MEASUREMENT_DB_COLUMNS,
+        "temperatur_is_simulated", "efisiensi_is_simulated", "register_values",
     )
     values = (
-        datetime.now(timezone.utc), cfg["device_id"], current, voltage, power,
+        captured_at, cfg["device_id"], current, voltage, power,
         measurements.get("kwh_del"),
         *(measurements.get(field) for field in MEASUREMENT_FIELDS),
+        temperatur if temperatur is not None else sample_metric_value(cfg["device_id"], "temperatur", captured_at),
+        efisiensi if efisiensi is not None else sample_metric_value(cfg["device_id"], "efisiensi", captured_at),
+        temperatur is None,
+        efisiensi is None,
         Json(measurements),
     )
     conn = connect_db()

@@ -103,6 +103,27 @@ export function DeviceDialog({ device, onClose, onSaved }: { device: Device | nu
   const currentRegisterPage = Math.min(registerPage, registerPageCount)
   const firstRegisterIndex = (currentRegisterPage - 1) * TABLE_PAGE_SIZE
   const visibleRegisterConfig = registerConfig.slice(firstRegisterIndex, firstRegisterIndex + TABLE_PAGE_SIZE)
+
+  const addMetricRegister = (key: 'temperatur' | 'efisiensi') => {
+    if (registerConfig.some((item) => item.key === key)) return
+    const address = Math.max(0, ...registerConfig.map((item) => item.address + DATA_TYPE_LENGTH[item.data_type]))
+    const next: MeterRegister[] = [
+      ...registerConfig,
+      {
+        key,
+        parameter: key === 'temperatur' ? 'Temperatur' : 'Efisiensi',
+        unit: key === 'temperatur' ? '\u00b0C' : '%',
+        register_type: 'holding',
+        address,
+        data_type: 'float32',
+        byte_order: 'big',
+        word_order: 'big',
+        scale_factor: 1,
+      },
+    ]
+    setRegisterConfig(next)
+    setRegisterPage(Math.ceil(next.length / TABLE_PAGE_SIZE))
+  }
   const limitOk = limit.trim() === '' || (Number.isFinite(+limit) && +limit > 0)
   const registerConfigValid = hasValidRegisterConfig(registerConfig)
   const errors = {
@@ -174,6 +195,7 @@ export function DeviceDialog({ device, onClose, onSaved }: { device: Device | nu
           <div className="flex items-start justify-between gap-3">
             <div>
             <h3 className="text-sm font-semibold text-gray-900">{t('Konfigurasi parameter Modbus')}</h3>
+            <p className="mt-1 text-xs text-gray-500">{t('Untuk forecast temperatur dan efisiensi, tambahkan parameter dengan key temperatur atau efisiensi dan isi alamat register sesuai manual meter.')}</p>
             <p className="mt-1 text-xs text-gray-500">{t('Isi format register, urutan byte/word, dan faktor skala sesuai manual meter. Alamat PDU menggunakan 0-based.')}</p>
             {touched && errors.registerConfig && <p className="mt-1 text-xs text-rose-600">{t('Periksa konfigurasi parameter, jenis register, format data, panjang, dan alamat.')}</p>}
             </div>
@@ -202,10 +224,19 @@ export function DeviceDialog({ device, onClose, onSaved }: { device: Device | nu
               {t('Tambah Parameter')}
             </Button>
           </div>
+          <div className="flex flex-wrap gap-2">
+            <Button type="button" variant="outline" disabled={registerConfig.some((item) => item.key === 'temperatur')} onClick={() => addMetricRegister('temperatur')}>
+              {t('Tambah Temperatur')}
+            </Button>
+            <Button type="button" variant="outline" disabled={registerConfig.some((item) => item.key === 'efisiensi')} onClick={() => addMetricRegister('efisiensi')}>
+              {t('Tambah Efisiensi')}
+            </Button>
+          </div>
           <div className="max-h-72 overflow-auto rounded-lg border border-gray-200">
             <table className="w-full min-w-[70rem] text-left text-sm">
               <thead className="sticky top-0 bg-gray-50 text-xs text-gray-600">
                 <tr>
+                  <th className="px-3 py-2 font-medium">Key</th>
                   <th className="px-3 py-2 font-medium">{t('Parameter')}</th>
                   <th className="px-3 py-2 font-medium">{t('Satuan')}</th>
                   <th className="px-3 py-2 font-medium">{t('Jenis register')}</th>
@@ -223,7 +254,18 @@ export function DeviceDialog({ device, onClose, onSaved }: { device: Device | nu
                   const index = firstRegisterIndex + pageIndex
                   const address = register.address >= 0 ? String(register.address) : ''
                   return (
-                    <tr key={register.key}>
+                    <tr key={index}>
+                      <td className="px-3 py-2">
+                        <Input
+                          aria-label={`Key ${register.parameter || index + 1}`}
+                          value={register.key}
+                          maxLength={50}
+                          onChange={(event) => setRegisterConfig((current) => current.map((item) =>
+                            item.key === register.key ? { ...item, key: event.target.value } : item,
+                          ))}
+                          className="h-9 min-w-32"
+                        />
+                      </td>
                       <td className="px-3 py-2">
                         <Input
                           aria-label={`${t('Parameter')} ${index + 1}`}

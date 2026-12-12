@@ -26,6 +26,9 @@ MEASUREMENT_FIELDS = (
     "kvah_del",
 )
 
+# Parameter ini opsional karena ketersediaannya bergantung pada meter yang dipakai.
+OPTIONAL_MEASUREMENT_FIELDS = ("temperatur", "efisiensi")
+
 REGISTER_COUNT = len(MEASUREMENT_FIELDS) * 2
 DATA_TYPE_FORMATS = {
     "int16": (">h", 1),
@@ -39,7 +42,7 @@ REGISTER_TYPES = ("holding", "input")
 MEASUREMENT_DB_COLUMNS = tuple(
     "frekuensi" if field == "frequency_hz" else field
     for field in MEASUREMENT_FIELDS
-)
+) + OPTIONAL_MEASUREMENT_FIELDS
 MEASUREMENT_LABELS = {
     "v_r_v": ("V_R (V_L1)", "V"),
     "v_s_v": ("V_S (V_L2)", "V"),
@@ -61,6 +64,8 @@ MEASUREMENT_LABELS = {
     "kvarh_del": ("kVARh_Del (E_React_Del)", "kVARh"),
     "kvarh_rec": ("kVARh_Rec (E_React_Rec)", "kVARh"),
     "kvah_del": ("kVAh_Del (E_App_Del)", "kVAh"),
+    "temperatur": ("Temperatur", "\N{DEGREE SIGN}C"),
+    "efisiensi": ("Efisiensi", "%"),
 }
 DEFAULT_REGISTER_MAP = {field: index * 2 for index, field in enumerate(MEASUREMENT_FIELDS)}
 DEFAULT_REGISTER_CONFIG = [
@@ -75,6 +80,17 @@ DEFAULT_REGISTER_CONFIG = [
     for field in MEASUREMENT_FIELDS
     for label, unit in (MEASUREMENT_LABELS[field],)
 ]
+OPTIONAL_REGISTER_CONFIG = [
+    {
+        "key": field,
+        "parameter": MEASUREMENT_LABELS[field][0],
+        "unit": MEASUREMENT_LABELS[field][1],
+        "register_type": "holding",
+        "address": len(MEASUREMENT_FIELDS) * 2 + index * 2,
+        "data_type": "float32",
+    }
+    for index, field in enumerate(OPTIONAL_MEASUREMENT_FIELDS)
+]
 MAX_FLOAT32_REGISTER_ADDRESS = 65534
 
 
@@ -88,10 +104,12 @@ def encode_float32(value: float) -> tuple[int, int]:
 
 
 def validate_register_map(register_map: Mapping[str, int]) -> dict[str, int]:
-    if set(register_map) != set(MEASUREMENT_FIELDS):
-        raise ValueError("Peta register harus memiliki alamat untuk semua 20 parameter")
+    if not set(MEASUREMENT_FIELDS).issubset(register_map) or not set(register_map).issubset(
+        {*MEASUREMENT_FIELDS, *OPTIONAL_MEASUREMENT_FIELDS}
+    ):
+        raise ValueError("Peta register harus memiliki semua parameter wajib dan hanya parameter yang didukung")
     result = {}
-    for field in MEASUREMENT_FIELDS:
+    for field in register_map:
         address = register_map[field]
         if isinstance(address, bool) or not isinstance(address, int):
             raise ValueError(f"Alamat register {field} harus berupa bilangan bulat")
@@ -112,7 +130,8 @@ def register_config_from_map(register_map: Mapping[str, int]) -> list[dict]:
     addresses = validate_register_map(register_map)
     return [
         {**entry, "address": addresses[entry["key"]]}
-        for entry in DEFAULT_REGISTER_CONFIG
+        for entry in (*DEFAULT_REGISTER_CONFIG, *OPTIONAL_REGISTER_CONFIG)
+        if entry["key"] in addresses
     ]
 
 

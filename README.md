@@ -114,9 +114,10 @@ psql -U postgres -d semfs_db -f backend/database/migrations/015_email_verificati
 psql -U postgres -d semfs_db -f backend/database/migrations/016_user_employment_details.sql
 psql -U postgres -d semfs_db -f backend/database/migrations/017_normalize_employment_status.sql
 psql -U postgres -d semfs_db -f backend/database/migrations/018_employment_status_default.sql
+psql -U postgres -d semfs_db -f backend/database/migrations/019_sample_temperature_efficiency.sql
 ```
 
-Jalankan juga migration `006`-`018` berurutan; `009` menambahkan kolom pengukuran tiga fasa, `010` menambahkan peta alamat lama, `011` menyimpan konfigurasi parameter serta hasil pembacaan per meter, `012` menambahkan kolom frekuensi yang dipakai reader, `013` menambahkan tarif listrik per kWh untuk estimasi biaya, `014` menambahkan polling operasional, `015` menambahkan verifikasi email OTP, `016` menambahkan kolom status kepegawaian serta departemen pada `users`, `017` menormalisasi nilai status kepegawaian lama, dan `018` menetapkan nilai default status kepegawaian. Migration `004`-`018` aman dijalankan berulang.
+Jalankan juga migration `006`-`019` berurutan; `009` menambahkan kolom pengukuran tiga fasa, `010` menambahkan peta alamat lama, `011` menyimpan konfigurasi parameter serta hasil pembacaan per meter, `012` menambahkan kolom frekuensi yang dipakai reader, `013` menambahkan tarif listrik per kWh untuk estimasi biaya, `014` menambahkan polling operasional, `015` menambahkan verifikasi email OTP, `016` menambahkan kolom status kepegawaian serta departemen pada `users`, `017` menormalisasi nilai status kepegawaian lama, `018` menetapkan nilai default status kepegawaian, dan `019` mengisi temperatur serta efisiensi sintetis untuk baris yang belum memiliki nilainya. Nilai sintetis ditandai per parameter. Migration `004`-`019` aman dijalankan berulang.
 
 Verifikasi:
 ```powershell

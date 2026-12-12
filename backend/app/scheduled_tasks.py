@@ -20,6 +20,10 @@ METRIC_COLUMNS = {
     "temperatur": "temperatur",
     "efisiensi": "efisiensi",
 }
+SIMULATED_COLUMNS = {
+    "temperatur": "temperatur_is_simulated",
+    "efisiensi": "efisiensi_is_simulated",
+}
 
 
 def _model_name(device_id: str, metric: str) -> str:
@@ -65,6 +69,22 @@ def _training_values(cur, device_id: str, metric: str) -> list[float]:
     return [float(row["value"]) for row in reversed(cur.fetchall()) if row["value"] is not None]
 
 
+def _has_simulated_values(cur, device_id: str, metric: str) -> bool:
+    simulated_column = SIMULATED_COLUMNS.get(metric)
+    if simulated_column is None:
+        return False
+    cur.execute(
+        f"""SELECT BOOL_OR({simulated_column}) AS has_simulated
+            FROM energy_readings
+            WHERE device_id = %s
+              AND {METRIC_COLUMNS[metric]} IS NOT NULL
+              AND time >= now() - INTERVAL '30 days'""",
+        (device_id,),
+    )
+    row = cur.fetchone()
+    return bool(row and hasattr(row, "get") and row.get("has_simulated"))
+
+
 def _forecast_due(cur, model_name: str, now: datetime) -> bool:
     cur.execute(
         "SELECT trained_at, hyperparams FROM forecast_models WHERE model_name = %s AND is_active",
@@ -97,6 +117,7 @@ def _run_scheduled_forecasts(cur, now: datetime) -> int:
             if not values:
                 continue
             result = make_forecast(values, 24)
+            data_source = "sample" if _has_simulated_values(cur, device_id, metric) else "database"
             cur.execute(
                 """
                 INSERT INTO forecast_models
@@ -114,13 +135,13 @@ def _run_scheduled_forecasts(cur, now: datetime) -> int:
                 """,
                 (
                     model_name,
-                    "SeasonalNaive" if result["selected_model"] == "seasonal_naive" else "ARIMA" if result["selected_model"] in {"ar1", "arima"} else "Other",
+                    "ARIMA" if result["selected_model"] in {"ar1", "arima"} else "Other",
                     f"Model {result['selected_model']} untuk {metric} device {device_id}",
                     Json({
                         "device_id": device_id,
                         "metric": metric,
                         "horizon": 24,
-                        "data_source": "database",
+                        "data_source": data_source,
                         "model_state": result["model_state"],
                         "scheduled": True,
                     }),

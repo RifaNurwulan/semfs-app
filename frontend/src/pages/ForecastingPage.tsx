@@ -282,6 +282,10 @@ export default function ForecastingPage() {
               <SummaryCard icon={CheckCircle2} color="green" label="Model Aktif" value={t(activeModel)} note={training?.status === 'completed' ? 'Training terbaru selesai' : forecast?.model_used ? 'Model hasil evaluasi historis' : 'Belum ada model terlatih'} />
             </section>
 
+            {forecast?.training_data_source === 'sample' && (
+              <Alert variant="warning">{t('Forecast ini memakai data simulasi karena data aktual parameter belum tersedia.')}</Alert>
+            )}
+
             <section className={`grid gap-3 sm:grid-cols-2 ${metric === 'energy' ? '2xl:grid-cols-5' : '2xl:grid-cols-4'}`}>
               <SummaryCard icon={Activity} color="slate" label="Aktual Terakhir" value={latestActual ? `${number(latestActual.value)} ${selectedMetric.unit}` : '—'} note={latestActualTime ? `${latestActualTime} WIB · ${forecast?.actual.length ?? 0} ${t('titik historis')}` : t('Belum ada data aktual')} />
               {metric === 'energy' && <SummaryCard icon={TrendingUp} color="blue" label="Total Energi Prediksi" value={forecast?.predictions.length ? `${number(totalPredicted)} ${selectedMetric.unit}` : '—'} note={selectedHorizon} />}
@@ -307,7 +311,6 @@ export default function ForecastingPage() {
                 <Card className="min-w-0 p-4 sm:p-5">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <h2 className="font-semibold text-slate-900">{t('Distribusi Historis vs Forecast per Hari')}</h2>
-                    {forecast?.training_data_source === 'sample' && <span className="rounded-full bg-amber-50 px-2.5 py-1 text-[11px] font-medium text-amber-700">{t('Data simulasi')}</span>}
                   </div>
                   <p className="mt-1 text-xs text-slate-500">{device?.device_name || activeDeviceId} · {t(selectedMetric.label)}</p>
                   {chart ? (
